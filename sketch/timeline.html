@@ -1,48 +1,60 @@
 <!doctype html>
-<!-- Can the year control fold away without losing the map position or hiding how to get it back? -->
-<html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Histokaart · Tijdlijn</title>
+<!-- Can we put the year scale away without moving the button or concealing the date of the map? -->
+<html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Histokaart · Jaarschaal</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font:14px/1.35 system-ui,sans-serif;color:var(--foreground,CanvasText)}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;max-width:820px;margin:auto}
-section{position:relative;isolation:isolate;overflow:hidden;height:575px;border-radius:10px;user-select:none;container-type:inline-size;color:#f8faf8;--edge:10px;--base:calc(10px + env(safe-area-inset-bottom,0px));--ink:#122c30;--signal:#ffdb71}
-.map{position:absolute;inset:0;touch-action:none;cursor:grab;background:#e4e6d9}.map:active{cursor:grabbing}.map img{width:580px;position:absolute;top:50%;left:50%;pointer-events:none;transform:translate(-50%,-50%);max-width:none}
-button{border:none;background:none;cursor:pointer;color:inherit;font:inherit;min-height:46px;min-width:46px;display:flex;align-items:center;justify-content:center;touch-action:manipulation;padding:0}button:active{background:#ffffff24}button:focus-visible,.scale:focus-within{outline:2px solid var(--signal);outline-offset:-3px}button:disabled{opacity:.35}svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.panel{position:absolute;left:var(--edge);right:var(--edge);bottom:var(--base);background:var(--ink);box-shadow:0 2px 6px #0004;border-radius:9px;font-variant-numeric:tabular-nums;overflow:hidden}.top{display:flex;align-items:center}.toggle{gap:7px;padding:0 12px 0 15px;touch-action:none}.toggle b{font-size:26px;letter-spacing:-.7px;font-weight:650;line-height:1}.toggle svg{width:18px;color:var(--signal)}.edition{margin:0 auto 0 0;font-size:12px;color:#d4dfdc;line-height:1.15}.right{transform:rotate(180deg)}
-.scale{position:relative;height:51px;touch-action:none}.strip{position:absolute;inset:5px 21px auto;height:17px;border-top:1px solid #8a9e9d}.tick{position:absolute;top:-1px;width:1px;background:#91aaa9;height:7px}.ten{height:12px;background:#d3deda}.big{height:17px;background:#f4fffc}.tick span{position:absolute;top:20px;transform:translateX(-50%);font:500 12px system-ui;color:#ecf5f2}.cursor{position:absolute;top:-4px;left:var(--pos);width:3px;height:23px;background:var(--signal);transform:translateX(-50%);box-shadow:0 0 0 2px var(--ink)}.cursor:before{content:'';position:absolute;left:-5px;top:-1px;border-top:7px solid var(--signal);border-inline:6.5px solid transparent}
-input{position:absolute;inset:0 13px;width:calc(100% - 26px);height:100%;margin:0;cursor:ew-resize;opacity:0;touch-action:none;-webkit-appearance:none;appearance:none}input::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:44px}input::-moz-range-thumb{width:16px;height:44px;border:0}
-.credit{position:absolute;right:var(--edge);bottom:calc(var(--base) + 103px);color:#182a2d;background:#ffffffec;font-size:11px;line-height:18px;padding:0 5px;border-radius:3px}
-.fold .panel{right:auto}.fold .toggle svg{transform:rotate(180deg)}.fold .toggle b{font-size:21px}.fold .edition{display:none}.fold .toggle{padding:0 12px}.fold .credit{bottom:var(--base)}.fold .top>:not(.toggle),.fold .scale{display:none}
-footer{max-width:820px;margin:9px auto 0;font-size:12px;line-height:1.5}a{color:inherit}footer p{margin:3px 0}footer small{font-size:11px;opacity:.82}
-@container(max-width:325px){.tick[data-year='2000'] span{display:none}.edition{font-size:11px}.toggle{padding-inline:10px;gap:3px}.toggle b{font-size:23px}}
-@container(max-width:270px){.fold .credit{bottom:calc(var(--base) + 50px)}.tick[data-year='1850'] span{display:none}.edition{font-size:10px}}
-@media(max-width:609px){main{grid-template-columns:1fr}section{height:548px}section+section{display:none}}
+*{box-sizing:border-box}body{margin:0;color:var(--foreground,CanvasText);font:14px/1.4 system-ui,sans-serif}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:840px;margin:auto}
+section{position:relative;overflow:hidden;height:568px;isolation:isolate;container-type:inline-size;user-select:none;--ink:#192d3b;--paper:#f8f6ea;--red:#a12720;--tab:122px;--safe:env(safe-area-inset-bottom,0px);background:#d5d5c9;color:var(--ink)}
+.map{position:absolute;inset:0;cursor:grab;touch-action:none}.map:active{cursor:grabbing}.map img{position:absolute;left:50%;top:50%;width:574px;max-width:none;transform:translate(-50%,-50%);pointer-events:none}
+.credit{position:absolute;right:0;top:env(safe-area-inset-top,0px);background:#f8f6eaea;color:var(--ink);font:11px/19px system-ui;padding:0 6px;pointer-events:none}
+button{font:inherit;color:inherit;background:transparent;cursor:pointer;border:none;padding:0;min-width:45px;min-height:48px;display:grid;place-items:center;touch-action:manipulation}button:active{background:#192d3b15}button:focus-visible,.rail:focus-within{outline:2px solid var(--red);outline-offset:-3px}button:disabled{opacity:.33;cursor:default}
+svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:square;stroke-linejoin:miter;width:22px;height:22px}
+.rack,.toggle{position:absolute;bottom:0;left:0;padding-bottom:var(--safe);background:var(--paper);border-top:2px solid var(--ink)}
+.rack{width:100%;transition:transform 170ms ease-out}.fold .rack{transform:translateY(101%);pointer-events:none}
+.rail{height:48px;position:relative;touch-action:none}.scale{position:absolute;left:28px;right:28px;top:10px;height:18px;border-top:1px solid var(--ink)}
+.tick{position:absolute;top:-1px;width:1px;background:var(--ink);height:8px}.major{height:14px}.tick span{position:absolute;top:17px;font:550 12px/1.2 system-ui,sans-serif;transform:translateX(-50%);font-variant-numeric:tabular-nums}.last{margin-left:-1px}
+.needle{position:absolute;top:-5px;height:20px;left:var(--pos);width:3px;transform:translateX(-50%);box-shadow:0 0 0 2px var(--paper);background:var(--red)}.needle:after{content:'';position:absolute;top:-1px;left:-5px;border-inline:6.5px solid transparent;border-top:7px solid var(--red)}
+input{margin:0;position:absolute;left:20px;top:0;width:calc(100% - 40px);height:48px;opacity:0;cursor:ew-resize;touch-action:none;appearance:none;-webkit-appearance:none}input::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:46px}input::-moz-range-thumb{border:0;width:16px;height:46px}
+.actions{display:flex;align-items:center;margin-left:var(--tab);height:52px;border-top:1px solid #192d3b44;justify-content:flex-end}.actions button{flex:1;height:100%}.actions button+button{border-left:1px solid #192d3b30}.next svg{transform:rotate(180deg)}
+.toggle{box-sizing:content-box;display:flex;align-items:center;text-align:left;width:var(--tab);height:51px;gap:4px;justify-content:space-between;border-top:1px solid #192d3b44;border-right:1px solid #192d3b44;touch-action:none}.toggle:active{background:#e5e3d8}.fold .toggle{box-shadow:0 -1px var(--ink),1px 0 var(--ink);border-color:var(--ink)}
+.reading{display:flex;flex-direction:column;justify-content:center;padding-left:14px;white-space:nowrap;align-items:flex-start}.reading b{font:700 29px/27px Georgia,'Times New Roman',serif;font-variant-numeric:lining-nums tabular-nums;letter-spacing:-.6px}.reading small{font:500 11px/15px system-ui,sans-serif}.different small{color:var(--red);font-weight:700}.toggle svg{width:19px;height:19px;flex-shrink:0;margin-right:10px}.fold .toggle svg{transform:rotate(180deg)}
+footer{margin:8px auto 0;font:12px/1.45 system-ui;max-width:840px}footer a{color:inherit}footer small{font-size:11px;opacity:.85}
+@container(max-width:420px){.tick[data-year='2000'] span{display:none}}@container(max-width:331px){.tick[data-year='1850'] span{display:none}}@container(max-width:258px){.tick[data-year='1950'] span{display:none}}
+@media(max-width:620px){main{grid-template-columns:1fr}section{height:540px}section+section{display:none}}@media(prefers-reduced-motion:reduce){.rack{transition:none}}
 </style>
 <main></main>
 <template><section>
-<div class="map"><img alt="Amsterdam rond 1850" src="1850.webp" hidden><img alt="Amsterdam rond 1900" src="1900.webp"></div>
-<div class="credit">Bron: Kadaster, WENR en RCE</div>
-<div class="panel"><div class="top">
-<button class="toggle"><b>1900</b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button>
-<span class="edition"></span>
-<button class="prev" aria-label="Vorig jaar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-<button class="next" aria-label="Volgend jaar"><svg class="right" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button></div>
-<div class="scale"><div class="strip" aria-hidden="true"><div class="cursor"></div></div><input type="range" min="1815" max="2026" step="1" aria-label="Kaartjaar"></div>
-</div></section></template>
-<footer><p>Tik op het jaartal om de tijdlijn te verbergen of terug te halen.</p><small>Proef met twee uitsneden van Amsterdam. Je ziet steeds de dichtstbijzijnde kaart, rond 1850 of 1900. <a href="https://geoserver-bigdata.nieuwland.nl/RCE/wms?service=WMS&amp;version=1.1.1&amp;request=GetCapabilities">TMK en Bonnebladen</a>, Kadaster, Wageningen Environmental Research en RCE. Verkleind, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</small></footer>
+ <div class="map"><img hidden src="1850.webp" alt="Amsterdam rond 1850"><img src="1900.webp" alt="Amsterdam rond 1900"></div>
+ <span class="credit">Bron: Kadaster, WENR en RCE</span>
+ <div class="rack">
+  <div class="rail"><div class="scale" aria-hidden="true"><div class="needle"></div></div><input type="range" min="1815" max="2026" step="1" aria-label="Kaartjaar"></div>
+  <div class="actions">
+   <button class="prev" aria-label="Vorig jaar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12H3m7-7-7 7 7 7"/></svg></button>
+   <button class="next" aria-label="Volgend jaar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12H3m7-7-7 7 7 7"/></svg></button>
+  </div>
+ </div>
+ <button class="toggle"><span class="reading"><b></b><small></small></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6l7 7 7-7M4 19h16"/></svg></button>
+</section></template>
+<footer>Proef met twee kaarten van Amsterdam. De schaal toont de dichtstbijzijnde voorbeeldkaart.<br><small>Uitsneden van <a href="https://geoserver-bigdata.nieuwland.nl/RCE/wms?service=WMS&amp;version=1.1.1&amp;request=GetCapabilities">TMK en Bonnebladen</a>, Kadaster, Wageningen Environmental Research en RCE. Verkleind, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</small></footer>
 <script>
 function create(start,folded){
  const screen=document.querySelector('template').content.firstElementChild.cloneNode(true);document.querySelector('main').append(screen);
  const q=s=>screen.querySelector(s),toggle=q('.toggle'),range=q('input'),map=q('.map'),imgs=map.querySelectorAll('img'),pct=y=>100*(y-1815)/211+'%';
- for(let y=1815;y<=2026;y+=y===2025?1:5){const tick=document.createElement('i');tick.className='tick'+(y%10===0?' ten':'');tick.style.left=pct(y);tick.dataset.year=y;if([1815,1850,1900,1950,2000,2026].includes(y)){tick.classList.add('big');tick.innerHTML=`<span>${y}</span>`}q('.strip').prepend(tick)}
- let visible=start;
- function fold(value){screen.classList.toggle('fold',value);toggle.setAttribute('aria-expanded',!value);toggle.setAttribute('aria-label',(value?'Toon tijdlijn, ':'Verberg tijdlijn, ')+range.value)}
- function year(y){range.value=y;y=+range.value;visible=y<1875?1850:1900;imgs[0].hidden=visible!==1850;imgs[1].hidden=visible!==1900;q('.toggle b').textContent=y;q('.edition').textContent='Kaart rond '+visible;range.setAttribute('aria-valuetext',y+', voorbeeldkaart rond '+visible);q('.strip').style.setProperty('--pos',pct(y));q('.prev').disabled=y===1815;q('.next').disabled=y===2026;toggle.setAttribute('aria-label','Verberg tijdlijn, '+y)}
- range.oninput=()=>year(range.value);q('.prev').onclick=()=>year(+range.value-1);q('.next').onclick=()=>year(+range.value+1);toggle.onclick=()=>{const hide=!screen.classList.contains('fold');fold(hide)};screen.onkeydown=e=>{if(e.key==='Escape'){fold(true);toggle.focus()}};
+ for(const y of [1815,...Array.from({length:21},(_,i)=>1820+10*i),2026]){const tick=document.createElement('i');tick.className='tick';tick.style.left=pct(y);tick.dataset.year=y;if([1815,1850,1900,1950,2000,2026].includes(y)){tick.classList.add('major');tick.innerHTML=`<span>${y}</span>`}if(y===1815||y===2026)tick.classList.add(y===1815?'first':'last');q('.scale').prepend(tick)}
+ function label(){toggle.setAttribute('aria-label',(screen.classList.contains('fold')?'Toon tijdlijn, ':'Verberg tijdlijn, ')+range.getAttribute('aria-valuetext'))}
+ function fold(value){screen.classList.toggle('fold',value);q('.rack').inert=value;toggle.setAttribute('aria-expanded',!value);label()}
+ function year(y){range.value=y;y=+range.value;const visible=y<1875?1850:1900;imgs[0].hidden=visible!==1850;imgs[1].hidden=visible!==1900;q('.reading b').textContent=y;q('.reading small').textContent=visible===y?(y===1850?'TMK':'Bonneblad'):'kaart ±'+visible;toggle.classList.toggle('different',visible!==y);range.setAttribute('aria-valuetext',y+', voorbeeldkaart rond '+visible);q('.scale').style.setProperty('--pos',pct(y));q('.prev').disabled=y===1815;q('.next').disabled=y===2026;label()}
+ range.oninput=()=>year(range.value);toggle.onclick=()=>fold(!screen.classList.contains('fold'));screen.onkeydown=e=>{if(e.key==='Escape'){fold(true);toggle.focus()}};
+ for(const [button,step] of [[q('.prev'),-1],[q('.next'),1]]){
+  let timer,repeated=false;const stop=()=>clearTimeout(timer);const advance=()=>year(+range.value+step);
+  button.onpointerdown=e=>{if(e.button!==0)return;button.setPointerCapture(e.pointerId);repeated=false;timer=setTimeout(function repeat(){repeated=true;advance();if(!button.disabled)timer=setTimeout(repeat,100)},360)};
+  button.onlostpointercapture=button.onpointercancel=button.onpointerup=stop;window.addEventListener('blur',stop);button.onclick=e=>{if(!repeated||!e.detail)advance();repeated=false};
+ }
  year(start);fold(folded);
  let x=0,y=-22,s=1;const contacts=new Map();
- function draw(){const cap=(v,l)=>Math.max(-l,Math.min(l,v));x=cap(x,(580*s-map.offsetWidth)/2);y=cap(y,(638*s-map.offsetHeight)/2);for(let im of imgs)im.style.transform=`translate(-50%,-50%) translate(${x}px,${y}px) scale(${s})`}
+ function draw(){const cap=(v,l)=>Math.max(-l,Math.min(l,v));x=cap(x,(574*s-map.offsetWidth)/2);y=cap(y,(631*s-map.offsetHeight)/2);for(let im of imgs)im.style.transform=`translate(-50%,-50%) translate(${x}px,${y}px) scale(${s})`}
  function gesture(){const [a,b]=contacts.values(),r=map.getBoundingClientRect();return {x:(a.clientX+(b||a).clientX)/2-r.left-r.width/2,y:(a.clientY+(b||a).clientY)/2-r.top-r.height/2,d:b?Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)):1}}
  function move(a,b){const prev=s;s=Math.max(1,Math.min(3,s*b.d/a.d));x=b.x+(x-a.x)*s/prev;y=b.y+(y-a.y)*s/prev;draw()}
  map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);contacts.set(e.pointerId,e)};map.onpointermove=e=>{if(!contacts.has(e.pointerId))return;const start=gesture();contacts.set(e.pointerId,e);move(start,gesture())};map.onlostpointercapture=e=>contacts.delete(e.pointerId);map.ondblclick=e=>{const r=map.getBoundingClientRect(),at={x:e.clientX-r.left-r.width/2,y:e.clientY-r.top-r.height/2,d:s};move(at,{...at,d:s===1?1.7:1})};draw();window.addEventListener('resize',draw);
 }
-create(1900,false);create(1850,true);
+create(1900,false);create(1873,true);
 </script></html>
