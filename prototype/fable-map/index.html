@@ -1,9 +1,9 @@
 <!doctype html>
 <!--
-Wegwerpproef bij issue #29. Geen productiecode.
+Wegwerpproef bij issue #30. Geen productiecode.
 
-Vraag: werkt de tijdlijn met alleen een rode lijn, de kaartnaam linksboven en
-kleine bronvermelding rechtsboven op een telefoon in Safari?
+Vraag: werkt een tijdlijn die altijd in beeld blijft, met alleen een rode lijn, en
+linksboven niets dan de kaartserie met haar eigen jaar, op een telefoon in Safari?
 
 Draaien: open dit bestand in een browser. Geen build, geen server.
 Met ?update=1 achter het adres verschijnt de melding "Nieuwe versie beschikbaar".
@@ -50,26 +50,21 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
   position: fixed; top: calc(6px + var(--boven)); left: calc(8px + var(--links)); right: calc(8px + var(--rechts));
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; pointer-events: none;
 }
-#welke {
-  justify-self: start; max-width: 100%; margin: 0; padding: 5px 10px 6px; border-radius: 11px;
-  background: var(--inkt); color: var(--krijt); box-shadow: 0 2px 10px #04222240; font-variant-numeric: tabular-nums;
-}
-#welke b { display: block; font: 700 13px/17px ui-rounded, system-ui, sans-serif }
-#welke span { display: block; font-size: 11px; line-height: 14px; color: var(--munt) }
-#welke #noot { color: var(--krijt); opacity: .8 }
-#welke #noot:empty { display: none }
+#welke, #bron summary { height: 20px; padding: 0 7px; border-radius: 4px; font-size: 11px; line-height: 20px; white-space: nowrap }
+#welke { justify-self: start; max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; background: var(--inkt); color: var(--munt); font-variant-numeric: tabular-nums }
+#welke b { margin-right: 6px; font-weight: 600; color: var(--krijt) }
 
-#bron { position: relative; pointer-events: auto; font-size: 10px; line-height: 14px }
+#bron { position: relative; pointer-events: auto }
 #bron summary {
-  position: relative; display: block; width: fit-content; margin-left: auto; padding: 2px 7px; border-radius: 9px;
-  background: #f8fffdcc; cursor: pointer; white-space: nowrap; list-style: none;
+  position: relative; display: block; width: fit-content; margin-left: auto;
+  background: #f8fffdd9; cursor: pointer; list-style: none;
 }
 #bron summary::-webkit-details-marker { display: none }
-#bron summary::before { content: ''; position: absolute; inset: -8px -8px -18px -10px }   /* raakvlak van 44 px */
+#bron summary::before { content: ''; position: absolute; inset: -8px -8px -16px -10px }   /* raakvlak van 44 px */
 #bron[open] summary { background: var(--krijt) }
 #bron div {
-  position: absolute; right: 0; top: 24px; width: min(270px, 100vw - 16px - var(--links) - var(--rechts));
-  padding: 9px 11px 10px; border-radius: 11px; background: var(--krijt); box-shadow: 0 6px 22px #04222259;
+  position: absolute; right: 0; top: 26px; width: min(270px, 100vw - 16px - var(--links) - var(--rechts));
+  padding: 9px 11px 10px; border-radius: 6px; background: var(--krijt); box-shadow: 0 6px 22px #04222259;
   font-size: 12px; line-height: 17px; -webkit-user-select: text; user-select: text;
 }
 #bron p { margin: 0 0 6px }
@@ -78,25 +73,20 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
 
 #nieuw {
   grid-column: 1 / -1; justify-self: center; display: flex; align-items: center; gap: 4px; max-width: 100%;
-  padding: 4px 4px 4px 12px; border-radius: 20px; background: var(--krijt); box-shadow: 0 4px 16px #04222247;
+  padding: 4px 4px 4px 10px; border-radius: 6px; background: var(--krijt); box-shadow: 0 4px 16px #04222247;
   font: 600 12px/16px system-ui, sans-serif; pointer-events: auto;
 }
 #nieuw span { margin-right: 4px }
-#nieuw button { position: relative; height: 32px; padding: 0 12px; border-radius: 16px; background: none; font-weight: 600; white-space: nowrap }
+#nieuw button { position: relative; height: 32px; padding: 0 12px; border-radius: 4px; background: none; font-weight: 600; white-space: nowrap }
 #nieuw button::before { content: ''; position: absolute; inset: -6px 0 }
 #nieuw #bijwerken { background: var(--inkt); color: var(--krijt) }
 
-/* Tijdlijn. De rode lijn en het jaar erboven blijven staan, het lint schuift eronderdoor. */
+/* Tijdlijn, altijd in beeld. De rode lijn en het jaar erboven blijven staan, het lint schuift eronderdoor. */
 #tijd {
   position: fixed; left: 50%; bottom: calc(8px + var(--onder)); height: 84px;
   width: min(100% - 16px - 2 * max(var(--links), var(--rechts)), 560px);
   transform: translateX(-50%); pointer-events: none; font-variant-numeric: tabular-nums;
 }
-#schuif {
-  position: absolute; inset: 0;
-  transition: transform .26s cubic-bezier(.2, .8, .2, 1), opacity .18s linear, visibility 0s;
-}
-.dicht #schuif { transform: translateY(calc(100% + 16px + var(--onder))); opacity: 0; visibility: hidden; transition-delay: 0s, 0s, .26s }
 #lip {
   position: absolute; left: 50%; top: 0; width: 78px; height: 32px; margin-left: -39px; border-radius: 12px 12px 0 0;
   background: var(--inkt); color: var(--krijt); text-align: center;
@@ -128,23 +118,13 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
 #lint span.weg { opacity: 0 }
 #naald { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--rood); pointer-events: none }
 
-/* Verborgen tijdlijn: alleen dit knopje blijft staan. */
-#terug {
-  position: absolute; left: 50%; bottom: 0; height: 36px; padding: 0 14px 0 12px; transform: translate(-50%, 10px);
-  display: flex; align-items: center; gap: 8px; border-radius: 18px; background: var(--inkt); color: var(--krijt);
-  box-shadow: 0 4px 16px #04222259; font: 700 16px/1 ui-rounded, system-ui, sans-serif;
-  opacity: 0; visibility: hidden; pointer-events: auto; transition: transform .2s, opacity .16s linear, visibility 0s .2s;
-}
-#terug::before { content: ''; position: absolute; inset: -8px -10px calc(-8px - var(--onder)) }
-#terug i { width: 2px; height: 16px; background: var(--rood) }
-.dicht #terug { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition-delay: .08s, .08s, 0s }
 
-:is(#band, #terug, #bron summary, #nieuw button):focus-visible { outline: 3px solid var(--rood); outline-offset: 2px }
+:is(#band, #bron summary, #nieuw button):focus-visible { outline: 3px solid var(--rood); outline-offset: 2px }
 @media (max-height: 430px) {   /* liggende telefoon: minder hoogte, dus alles een maat kleiner */
   #tijd { width: min(100% - 16px - 2 * max(var(--links), var(--rechts)), 440px); bottom: calc(4px + var(--onder)) }
   #boven { top: calc(4px + var(--boven)) }
 }
-@media (prefers-reduced-motion: reduce) { #schuif, #terug, #lint span, #vellen img { transition: none !important } }
+@media (prefers-reduced-motion: reduce) { #lint span, #vellen img { transition: none !important } }
 </style>
 
 <div id="kaart">
@@ -155,7 +135,7 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
 </div>
 
 <div id="boven">
-  <p id="welke" aria-live="off"><b id="naam"></b><span id="editie"></span><span id="noot"></span></p>
+  <p id="welke"><b id="naam"></b><span id="editie"></span></p>
   <details id="bron">
     <summary aria-label="Bronnen: Kadaster, WENR, RCE">© Kadaster, WENR, RCE</summary>
     <div>
@@ -172,14 +152,11 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
 </div>
 
 <div id="tijd">
-  <div id="schuif">
-    <div id="lip" aria-hidden="true"></div>
-    <div id="band" role="slider" tabindex="0" aria-label="Jaar" aria-valuemin="1815" aria-valuemax="2026">
-      <div id="venster"><div id="lint" aria-hidden="true"></div></div>
-      <div id="naald"></div>
-    </div>
+  <div id="lip" aria-hidden="true"></div>
+  <div id="band" role="slider" tabindex="0" aria-label="Jaar" aria-valuemin="1815" aria-valuemax="2026">
+    <div id="venster"><div id="lint" aria-hidden="true"></div></div>
+    <div id="naald"></div>
   </div>
-  <button id="terug"><i></i><span id="klein"></span></button>
 </div>
 
 <script>
@@ -187,23 +164,24 @@ const EERSTE = 1815, LAATSTE = 2026, PX = 8;      // lint: 8 px per jaar
 const BREED = 1800, HOOG = 2160;                  // beide vellen, in beeldpunten
 const GROOTST = 3;                                // verder inzoomen maakt de proefbeelden alleen waziger
 const KAARTEN = { 1850: 'area-1850.webp', 1900: 'area-1900.webp' };
-// Naam en datering komen uit de beschrijvingen in het Nationaal Georegister. "Rond" is een schatting.
+// Serie en jaar van de kaart zelf, volgens het Nationaal Georegister. "Ca." is een schatting.
 const SERIES = {
-  1850: { naam: 'TMK, nettekeningen', editie: 'rond 1850, verkend 1836–1856' },
-  1900: { naam: 'Bonnebladen', editie: 'rond 1900, schaal 1:25.000' },
+  1850: { naam: 'TMK', editie: 'ca. 1850' },
+  1900: { naam: 'Bonnebladen', editie: 'ca. 1900' },
 };
 const dichtstbij = jaar => jaar < 1875 ? 1850 : 1900;
 const $ = id => document.getElementById(id);
 const klem = (v, min, max) => Math.min(max, Math.max(min, v));
 
-// Laatste stand. Eerste bezoek: 1900, tijdlijn open, Amsterdam in het midden.
-const staat = { jaar: 1900, open: true, cx: 915, cy: 1100, z: .8 };
+// Laatste stand. Eerste bezoek: 1900, Amsterdam in het midden.
+const staat = { jaar: 1900, cx: 915, cy: 1100, z: .8 };
 try { Object.assign(staat, JSON.parse(localStorage.getItem('histokaart-proef-5'))) } catch {}
 staat.jaar = klem(Math.round(+staat.jaar) || 1900, EERSTE, LAATSTE);
+delete staat.open;   // ronde 5 kon de tijdlijn verbergen, die stand telt niet meer
 const bewaar = () => { try { localStorage.setItem('histokaart-proef-5', JSON.stringify(staat)) } catch {} };
 
 /* ---------- Jaar en kaartbeeld ---------- */
-const tijd = $('tijd'), band = $('band'), lint = $('lint'), lip = $('lip'), terug = $('terug');
+const band = $('band'), lint = $('lint'), lip = $('lip');
 const etiketten = [];
 for (let j = EERSTE; j <= LAATSTE; j++) {
   if (j % 10 && j !== EERSTE && j !== LAATSTE) continue;
@@ -216,19 +194,16 @@ const beeld = {}, klaar = { 1900: true };   // 1900 is de eerste kaart en staat 
 for (const img of document.querySelectorAll('#vellen img')) beeld[img.dataset.kaart] = img;
 let zichtbaar = 1900, plek = staat.jaar, rust = 0;
 
-// Jaar, lint en kaartnaam volgen de vinger direct. Het beeld wisselt direct als het al geladen is.
+// Het jaar onderaan volgt de vinger. Linksboven staat alleen welke kaart er werkelijk ligt.
 function toon() {
   const gekozen = dichtstbij(staat.jaar);
   if (klaar[gekozen]) zichtbaar = gekozen;
   for (const k in beeld) beeld[k].classList.toggle('zichtbaar', +k === zichtbaar);
   const serie = SERIES[zichtbaar];
-  const noot = zichtbaar !== gekozen ? `kaart rond ${gekozen} laadt nog`
-    : Math.abs(staat.jaar - zichtbaar) > 5 ? `dichtstbijzijnde kaart bij ${staat.jaar}` : '';
-  lip.textContent = $('klein').textContent = staat.jaar;
-  $('naam').textContent = serie.naam; $('editie').textContent = serie.editie; $('noot').textContent = noot;
+  lip.textContent = staat.jaar;
+  $('naam').textContent = serie.naam; $('editie').textContent = serie.editie;
   band.setAttribute('aria-valuenow', staat.jaar);
-  band.setAttribute('aria-valuetext', `${staat.jaar}, ${serie.naam}, ${serie.editie}`);
-  terug.setAttribute('aria-label', `Toon tijdlijn. Gekozen jaar ${staat.jaar}`);
+  band.setAttribute('aria-valuetext', `${staat.jaar}, kaart: ${serie.naam} ${serie.editie}`);
 }
 // Een ontbrekend beeld halen we pas op als de vinger stilhoudt of loslaat.
 function haal() {
@@ -253,13 +228,6 @@ function zetJaar(waarde) {
   etiket(); toon();
   clearTimeout(rust); rust = setTimeout(haal, 200);
 }
-function open(aan) {
-  if (staat.open === aan) return;
-  staat.open = aan;
-  tijd.classList.toggle('dicht', !aan);
-  bewaar();
-}
-
 /* ---------- Tijdlijn: overal vastpakken, het lint schuift onder de rode lijn door ---------- */
 let greep = null, bewogen = false, glij = 0;
 function land() {   // rol uit naar het dichtstbijzijnde hele jaar
@@ -273,7 +241,7 @@ function land() {   // rol uit naar het dichtstbijzijnde hele jaar
 }
 function neer(e) {
   bewogen = false;
-  if (greep || e.button || !staat.open) return;
+  if (greep || e.button) return;
   cancelAnimationFrame(glij);
   e.currentTarget.setPointerCapture(e.pointerId);
   greep = { id: e.pointerId, x: e.clientX, plek, vorigeX: e.clientX, t: e.timeStamp, v: 0 };
@@ -309,7 +277,6 @@ for (const deel of [band, lip]) {
   deel.addEventListener('pointerup', los);
   deel.addEventListener('pointercancel', los);
   deel.addEventListener('wheel', e => {
-    if (!staat.open) return;
     e.preventDefault(); cancelAnimationFrame(glij);
     zetJaar(plek + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / 40);
     clearTimeout(deel.wiel); deel.wiel = setTimeout(land, 120);
@@ -319,9 +286,6 @@ band.addEventListener('keydown', e => {
   const stap = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10, Home: -999, End: 999 }[e.key];
   if (stap) { e.preventDefault(); cancelAnimationFrame(glij); zetJaar(staat.jaar + stap) }
 });
-// De kaart aanraken verbergt de tijdlijn. Dit knopje haalt hem terug.
-terug.addEventListener('click', () => { open(true); etiket() });
-
 /* ---------- Melding voor een nieuwe versie. Alleen een voorbeeld, te zien met ?update=1 ---------- */
 if (new URLSearchParams(location.search).get('update') === '1') $('nieuw').hidden = false;
 $('later').addEventListener('click', () => { $('nieuw').hidden = true });
@@ -354,7 +318,7 @@ function gebaar() {
 }
 kaart.addEventListener('pointerdown', e => {
   if (e.button) return;
-  open(false); $('bron').open = false;
+  $('bron').open = false;
   cancelAnimationFrame(kaartGlij);
   kaart.setPointerCapture(e.pointerId);
   vingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -406,13 +370,12 @@ function kaartLos(e) {
 kaart.addEventListener('pointerup', kaartLos);
 kaart.addEventListener('pointercancel', kaartLos);
 kaart.addEventListener('wheel', e => {
-  e.preventDefault(); cancelAnimationFrame(kaartGlij); open(false);
+  e.preventDefault(); cancelAnimationFrame(kaartGlij);
   zoom(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002)), e.clientX, e.clientY); teken();
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());   // Safari: de pagina zelf zoomt niet mee
 addEventListener('resize', () => { teken(); etiket() });
 
-tijd.classList.toggle('dicht', !staat.open);
 teken();
 zetJaar(staat.jaar);
 haal();
