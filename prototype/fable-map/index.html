@@ -44,6 +44,16 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
 /* Kaart. Een laag is één dienst op één tegelniveau. Er is er één in beeld en hooguit één die onzichtbaar laadt. */
 #kaart { position: fixed; inset: 0; overflow: hidden; touch-action: none; cursor: grab }
 #kaart:active { cursor: grabbing }
+/* Ruitjes onder de tegels, te zien waar kaart ontbreekt of nog laadt. Het vlak verschuift alleen (geen hertekenen bij slepen)
+   en loopt gelijk met de tegels: een dikke lijn per halve tegel, daartussen vier ruitjes. */
+#raster {
+  position: absolute; inset: -160px; will-change: transform; pointer-events: none; --c: 32px;
+  background:
+    linear-gradient(90deg, #f8fffd6b 1px, #0000 1px) 0 0 / calc(4 * var(--c)) calc(4 * var(--c)),
+    linear-gradient(#f8fffd6b 1px, #0000 1px) 0 0 / calc(4 * var(--c)) calc(4 * var(--c)),
+    linear-gradient(90deg, #f8fffd38 1px, #0000 1px) 0 0 / var(--c) var(--c),
+    linear-gradient(#f8fffd38 1px, #0000 1px) 0 0 / var(--c) var(--c);
+}
 #leeg {   /* ligt onder de tegels: alleen te zien waar geen kaart is */
   position: absolute; inset: 0; margin: 0; padding: 0 40px; display: grid; place-items: center; text-align: center;
   font-size: 14px; color: #072f34b3; pointer-events: none;
@@ -152,7 +162,7 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
 @media (prefers-reduced-motion: reduce) { #lint span { transition: none !important } }
 </style>
 
-<div id="kaart"><p id="leeg"></p></div>
+<div id="kaart"><div id="raster"></div><p id="leeg"></p></div>
 
 <div id="boven">
   <p id="welke"><span id="naam"></span><span id="noot"></span></p>
@@ -418,9 +428,18 @@ function opnieuw() { for (const l of [getoond, wacht]) if (l) herkans(l, true); 
 addEventListener('online', opnieuw);
 addEventListener('offline', toon);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) opnieuw() });
+// De ruitjes schuiven mee met de kaart. De maat verandert alleen bij zoomen, dus slepen kost geen tekenwerk.
+let ruit = 0;
+function ruitjes() {
+  const r = res(staat.n), c = 32 * 2 ** (staat.n - niveau(staat.n)), p = 4 * c, rest = v => ((v % p) + p) % p;
+  if (Math.abs(c - ruit) > .01) $('raster').style.setProperty('--c', (ruit = c) + 'px');
+  const x = rest(160 + kaart.clientWidth / 2 - (staat.x - X0) / r), y = rest(160 + kaart.clientHeight / 2 - (Y0 - staat.y) / r);
+  $('raster').style.transform = `translate3d(${x}px,${y}px,0)`;
+}
 function teken() {
   staat.n = klem(staat.n, ZMIN, ZMAX);
   staat.x = klem(staat.x, 0, 290000); staat.y = klem(staat.y, 290000, 650000);   // Nederland in RD
+  ruitjes();
   for (const l of lagen) plaats(l);
   // Niet bij elke stap tegels vragen, en tijdens een snelle uitrol helemaal niet.
   if (!vulLater) vulLater = setTimeout(() => { vulLater = 0; vaart > 2 ? teken() : vul() }, 120);
