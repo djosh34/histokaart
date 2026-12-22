@@ -1,13 +1,15 @@
 <!doctype html>
 <!--
-Wegwerpproef bij issue #14. Geen productiecode.
+Wegwerpproef bij issue #29. Geen productiecode.
 
-Vraag: kan een duim de jaarbediening pakken zonder op een dun streepje te mikken,
-in beide richtingen bewegen, en de kaart toch ver voorbij het eerste scherm schuiven?
+Vraag: werkt de tijdlijn met alleen een rode lijn, de kaartnaam linksboven en
+kleine bronvermelding rechtsboven op een telefoon in Safari?
 
 Draaien: open dit bestand in een browser. Geen build, geen server.
+Met ?update=1 achter het adres verschijnt de melding "Nieuwe versie beschikbaar".
 De twee kaartbeelden staan ernaast: area-1850.webp en area-1900.webp.
 Beide dekken dezelfde RD-rechthoek, 111700,475400 tot 131700,499400 (20 bij 24 km).
+Zoomen wisselt hier niet van kaartserie en de rest van Nederland ontbreekt. Dat hoort bij de echte app.
 -->
 <html lang="nl">
 <meta charset="utf-8">
@@ -17,18 +19,24 @@ Beide dekken dezelfde RD-rechthoek, 111700,475400 tot 131700,499400 (20 bij 24 k
 <style>
 :root {
   --inkt: #072f34;
-  --zon: #ffda69;
+  --rood: #ff4336;
   --munt: #a9cdc2;
   --krijt: #f8fffd;
+  --boven: env(safe-area-inset-top, 0px);
   --onder: env(safe-area-inset-bottom, 0px);
+  --links: env(safe-area-inset-left, 0px);
+  --rechts: env(safe-area-inset-right, 0px);
   --jaar: 8px; /* breedte van een jaar op het lint, gelijk aan PX in het script */
 }
 * { box-sizing: border-box }
+[hidden] { display: none !important }
 html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: #cfd4c6 }
 body {
   font: 13px/1.35 system-ui, sans-serif; color: var(--inkt);
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }
+button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; touch-action: manipulation }
 
 /* Kaart. Beide vellen liggen op elkaar in een blok. Alleen de kaart verplaatst dat blok. */
 #kaart { position: fixed; inset: 0; overflow: hidden; touch-action: none; cursor: grab }
@@ -37,55 +45,106 @@ body {
 #vellen img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 0s .14s }
 #vellen img.zichtbaar { opacity: 1; z-index: 1; transition: opacity .14s linear }
 
-#bron {
-  position: fixed; left: calc(8px + env(safe-area-inset-left, 0px)); top: calc(8px + env(safe-area-inset-top, 0px));
-  width: fit-content; max-width: calc(100% - 16px); margin: 0; padding: 5px 10px 6px; border-radius: 11px;
-  background: #f8fffde6; font-size: 11px; line-height: 1.4; pointer-events: none;
+/* Bovenrand: links welke kaart je ziet, rechts de bronnen, daaronder zo nodig de melding. */
+#boven {
+  position: fixed; top: calc(6px + var(--boven)); left: calc(8px + var(--links)); right: calc(8px + var(--rechts));
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; pointer-events: none;
 }
-#bron a { color: inherit; pointer-events: auto; text-underline-offset: 2px; white-space: nowrap }
+#welke {
+  justify-self: start; max-width: 100%; margin: 0; padding: 5px 10px 6px; border-radius: 11px;
+  background: var(--inkt); color: var(--krijt); box-shadow: 0 2px 10px #04222240; font-variant-numeric: tabular-nums;
+}
+#welke b { display: block; font: 700 13px/17px ui-rounded, system-ui, sans-serif }
+#welke span { display: block; font-size: 11px; line-height: 14px; color: var(--munt) }
+#welke #noot { color: var(--krijt); opacity: .8 }
+#welke #noot:empty { display: none }
 
-/* Tijdlijn. De pil blijft staan, de band schuift eronder vandaan omhoog. */
+#bron { position: relative; pointer-events: auto; font-size: 10px; line-height: 14px }
+#bron summary {
+  position: relative; display: block; width: fit-content; margin-left: auto; padding: 2px 7px; border-radius: 9px;
+  background: #f8fffdcc; cursor: pointer; white-space: nowrap; list-style: none;
+}
+#bron summary::-webkit-details-marker { display: none }
+#bron summary::before { content: ''; position: absolute; inset: -8px -8px -18px -10px }   /* raakvlak van 44 px */
+#bron[open] summary { background: var(--krijt) }
+#bron div {
+  position: absolute; right: 0; top: 24px; width: min(270px, 100vw - 16px - var(--links) - var(--rechts));
+  padding: 9px 11px 10px; border-radius: 11px; background: var(--krijt); box-shadow: 0 6px 22px #04222259;
+  font-size: 12px; line-height: 17px; -webkit-user-select: text; user-select: text;
+}
+#bron p { margin: 0 0 6px }
+#bron p:last-child { margin: 0; opacity: .75 }
+#bron a { color: inherit; text-underline-offset: 2px; display: inline-block; padding: 3px 0 }
+
+#nieuw {
+  grid-column: 1 / -1; justify-self: center; display: flex; align-items: center; gap: 4px; max-width: 100%;
+  padding: 4px 4px 4px 12px; border-radius: 20px; background: var(--krijt); box-shadow: 0 4px 16px #04222247;
+  font: 600 12px/16px system-ui, sans-serif; pointer-events: auto;
+}
+#nieuw span { margin-right: 4px }
+#nieuw button { position: relative; height: 32px; padding: 0 12px; border-radius: 16px; background: none; font-weight: 600; white-space: nowrap }
+#nieuw button::before { content: ''; position: absolute; inset: -6px 0 }
+#nieuw #bijwerken { background: var(--inkt); color: var(--krijt) }
+
+/* Tijdlijn. De rode lijn en het jaar erboven blijven staan, het lint schuift eronderdoor. */
 #tijd {
-  position: fixed; left: 50%; bottom: calc(8px + var(--onder)); width: min(100% - 16px, 560px); height: 66px;
+  position: fixed; left: 50%; bottom: calc(8px + var(--onder)); height: 84px;
+  width: min(100% - 16px - 2 * max(var(--links), var(--rechts)), 560px);
   transform: translateX(-50%); pointer-events: none; font-variant-numeric: tabular-nums;
 }
-#band {
-  position: absolute; inset: 5px 0; border-radius: 28px; background: var(--inkt); box-shadow: 0 6px 22px #04222259;
+#schuif {
+  position: absolute; inset: 0;
+  transition: transform .26s cubic-bezier(.2, .8, .2, 1), opacity .18s linear, visibility 0s;
+}
+.dicht #schuif { transform: translateY(calc(100% + 16px + var(--onder))); opacity: 0; visibility: hidden; transition-delay: 0s, 0s, .26s }
+#lip {
+  position: absolute; left: 50%; top: 0; width: 78px; height: 32px; margin-left: -39px; border-radius: 12px 12px 0 0;
+  background: var(--inkt); color: var(--krijt); text-align: center;
+  font: 700 22px/32px ui-rounded, system-ui, sans-serif; letter-spacing: -.3px;
   pointer-events: auto; touch-action: none; cursor: ew-resize;
-  transition: transform .24s cubic-bezier(.2, .8, .2, 1), opacity .18s linear, visibility 0s;
+}
+#band {
+  position: absolute; inset: 32px 0 0; border-radius: 15px; background: var(--inkt); box-shadow: 0 6px 22px #04222259;
+  pointer-events: auto; touch-action: none; cursor: ew-resize;
 }
 /* Het raakvlak loopt door tot de schermrand en een stukje boven de band. */
-#band::before { content: ''; position: absolute; inset: -14px 0 calc(-13px - var(--onder)) }
-.dicht #band { transform: translateY(calc(100% + 30px + var(--onder))); opacity: 0; visibility: hidden; transition-delay: 0s, 0s, .24s }
-#venster {
-  position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none;
-  --dek: linear-gradient(90deg, #0000, #000 26px, #000 calc(100% - 26px), #0000);
-  -webkit-mask-image: var(--dek); mask-image: var(--dek);
+#band::before { content: ''; position: absolute; inset: -12px 0 calc(-8px - var(--onder)) }
+#venster { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none }
+#venster::after {   /* streepjes lopen zacht weg aan de randen, jaartallen verdwijnen daar in hun geheel */
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(90deg, var(--inkt), #072f3400 22px, #072f3400 calc(100% - 22px), var(--inkt));
 }
 #lint {
   position: absolute; left: 50%; top: 0; height: 100%; width: calc(211 * var(--jaar) + 1px); will-change: transform;
   background:
-    linear-gradient(90deg, var(--munt) 1px, #0000 1px) calc(5 * var(--jaar)) 10px / calc(10 * var(--jaar)) 15px repeat-x,
-    linear-gradient(90deg, var(--munt) 1px, #0000 1px) 0 10px / calc(5 * var(--jaar)) 10px repeat-x,
-    linear-gradient(90deg, #a9cdc28c 1px, #0000 1px) 0 10px / var(--jaar) 5px repeat-x;
+    linear-gradient(90deg, var(--munt) 1px, #0000 1px) calc(5 * var(--jaar)) 0 / calc(10 * var(--jaar)) 20px repeat-x,
+    linear-gradient(90deg, var(--munt) 1px, #0000 1px) 0 0 / calc(5 * var(--jaar)) 13px repeat-x,
+    linear-gradient(90deg, #a9cdc28c 1px, #0000 1px) 0 0 / var(--jaar) 7px repeat-x;
 }
-#lint span { position: absolute; top: 31px; transform: translateX(-50%); font: 600 11px/1 ui-rounded, system-ui, sans-serif; color: var(--munt) }
-#lint i { position: absolute; top: 10px; width: 3px; height: 15px; margin-left: -1px; border-radius: 2px; background: var(--zon) }
-#lint span.kaart { color: var(--zon) }
+#lint span {
+  position: absolute; top: 28px; transform: translateX(-50%); font: 600 12px/14px ui-rounded, system-ui, sans-serif;
+  color: var(--munt); transition: opacity .12s linear;
+}
+#lint span.weg { opacity: 0 }
+#naald { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--rood); pointer-events: none }
 
-#pil {
-  position: absolute; left: 50%; top: 0; width: 150px; height: 66px; margin-left: -75px; padding: 0 0 2px;
-  display: grid; justify-items: center; align-content: center;
-  border: 0; border-radius: 33px; background: var(--zon); color: var(--inkt); font: inherit;
-  box-shadow: 0 3px 14px #04222266; pointer-events: auto; touch-action: none; cursor: pointer;
+/* Verborgen tijdlijn: alleen dit knopje blijft staan. */
+#terug {
+  position: absolute; left: 50%; bottom: 0; height: 36px; padding: 0 14px 0 12px; transform: translate(-50%, 10px);
+  display: flex; align-items: center; gap: 8px; border-radius: 18px; background: var(--inkt); color: var(--krijt);
+  box-shadow: 0 4px 16px #04222259; font: 700 16px/1 ui-rounded, system-ui, sans-serif;
+  opacity: 0; visibility: hidden; pointer-events: auto; transition: transform .2s, opacity .16s linear, visibility 0s .2s;
 }
-#pil svg { width: 18px; height: 9px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: .55; transition: transform .24s }
-.dicht #pil svg { transform: rotate(180deg) }
-#jaar { font: 700 27px/27px ui-rounded, system-ui, sans-serif; letter-spacing: -.5px }
-#uit { font: 600 11px/14px system-ui, sans-serif; white-space: nowrap; opacity: .85 }
-#pil:active { filter: brightness(.95) }
-#pil:focus-visible, #band:focus-visible { outline: 3px solid var(--krijt); outline-offset: 2px }
-@media (prefers-reduced-motion: reduce) { #band, #pil svg, #vellen img { transition: none !important } }
+#terug::before { content: ''; position: absolute; inset: -8px -10px calc(-8px - var(--onder)) }
+#terug i { width: 2px; height: 16px; background: var(--rood) }
+.dicht #terug { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition-delay: .08s, .08s, 0s }
+
+:is(#band, #terug, #bron summary, #nieuw button):focus-visible { outline: 3px solid var(--rood); outline-offset: 2px }
+@media (max-height: 430px) {   /* liggende telefoon: minder hoogte, dus alles een maat kleiner */
+  #tijd { width: min(100% - 16px - 2 * max(var(--links), var(--rechts)), 440px); bottom: calc(4px + var(--onder)) }
+  #boven { top: calc(4px + var(--boven)) }
+}
+@media (prefers-reduced-motion: reduce) { #schuif, #terug, #lint span, #vellen img { transition: none !important } }
 </style>
 
 <div id="kaart">
@@ -95,60 +154,81 @@ body {
   </div>
 </div>
 
-<p id="bron">Proef met twee kaarten, rond 1850 en rond 1900.<br><a href="https://geoserver-bigdata.nieuwland.nl/RCE/wms?service=WMS&amp;version=1.1.1&amp;request=GetCapabilities">TMK en Bonnebladen</a>, Kadaster, WENR, RCE. <a href="https://creativecommons.org/licenses/by/4.0/deed.nl">CC BY 4.0</a>, bewerkt.</p>
+<div id="boven">
+  <p id="welke" aria-live="off"><b id="naam"></b><span id="editie"></span><span id="noot"></span></p>
+  <details id="bron">
+    <summary aria-label="Bronnen: Kadaster, WENR, RCE">© Kadaster, WENR, RCE</summary>
+    <div>
+      <p>Kaartbeelden van Kadaster, Wageningen Environmental Research en de Rijksdienst voor het Cultureel Erfgoed. <a href="https://creativecommons.org/licenses/by/4.0/deed.nl">CC BY 4.0</a>, bijgesneden en verkleind.</p>
+      <p><a href="https://www.nationaalgeoregister.nl/geonetwork/srv/dut/catalog.search#/metadata/472acde4-fe0e-4f84-8650-98459d9ebc9d">Bonnebladen rond 1900</a><br><a href="https://www.nationaalgeoregister.nl/geonetwork/srv/dut/catalog.search#/metadata/abdb85ea-523e-474d-9b4a-399446dc8e21">Topografische Militaire Kaart 1850, nettekeningen</a></p>
+      <p>Proef met 20 bij 24 km rond Amsterdam. Het jaar per kaartblad is niet nagekeken. Zoomen wisselt hier nog niet van kaartserie.</p>
+    </div>
+  </details>
+  <div id="nieuw" role="status" hidden>
+    <span>Nieuwe versie beschikbaar</span>
+    <button id="bijwerken">Bijwerken</button>
+    <button id="later">Later</button>
+  </div>
+</div>
 
 <div id="tijd">
-  <div id="band" role="slider" tabindex="0" aria-label="Jaar" aria-valuemin="1815" aria-valuemax="2026">
-    <div id="venster"><div id="lint" aria-hidden="true"></div></div>
+  <div id="schuif">
+    <div id="lip" aria-hidden="true"></div>
+    <div id="band" role="slider" tabindex="0" aria-label="Jaar" aria-valuemin="1815" aria-valuemax="2026">
+      <div id="venster"><div id="lint" aria-hidden="true"></div></div>
+      <div id="naald"></div>
+    </div>
   </div>
-  <button id="pil" aria-controls="band">
-    <svg viewBox="0 0 18 9" aria-hidden="true"><path d="M2 2l7 5 7-5"/></svg>
-    <b id="jaar"></b>
-    <small id="uit"></small>
-  </button>
+  <button id="terug"><i></i><span id="klein"></span></button>
 </div>
 
 <script>
 const EERSTE = 1815, LAATSTE = 2026, PX = 8;      // lint: 8 px per jaar
 const BREED = 1800, HOOG = 2160;                  // beide vellen, in beeldpunten
+const GROOTST = 3;                                // verder inzoomen maakt de proefbeelden alleen waziger
 const KAARTEN = { 1850: 'area-1850.webp', 1900: 'area-1900.webp' };
+// Naam en datering komen uit de beschrijvingen in het Nationaal Georegister. "Rond" is een schatting.
+const SERIES = {
+  1850: { naam: 'TMK, nettekeningen', editie: 'rond 1850, verkend 1836–1856' },
+  1900: { naam: 'Bonnebladen', editie: 'rond 1900, schaal 1:25.000' },
+};
 const dichtstbij = jaar => jaar < 1875 ? 1850 : 1900;
 const $ = id => document.getElementById(id);
 const klem = (v, min, max) => Math.min(max, Math.max(min, v));
 
 // Laatste stand. Eerste bezoek: 1900, tijdlijn open, Amsterdam in het midden.
-const staat = { jaar: 1900, open: true, cx: 915, cy: 1100, z: 2 };
-try { Object.assign(staat, JSON.parse(localStorage.getItem('histokaart-proef'))) } catch {}
+const staat = { jaar: 1900, open: true, cx: 915, cy: 1100, z: .8 };
+try { Object.assign(staat, JSON.parse(localStorage.getItem('histokaart-proef-5'))) } catch {}
 staat.jaar = klem(Math.round(+staat.jaar) || 1900, EERSTE, LAATSTE);
-const bewaar = () => { try { localStorage.setItem('histokaart-proef', JSON.stringify(staat)) } catch {} };
+const bewaar = () => { try { localStorage.setItem('histokaart-proef-5', JSON.stringify(staat)) } catch {} };
 
 /* ---------- Jaar en kaartbeeld ---------- */
-const tijd = $('tijd'), band = $('band'), lint = $('lint'), pil = $('pil');
+const tijd = $('tijd'), band = $('band'), lint = $('lint'), lip = $('lip'), terug = $('terug');
+const etiketten = [];
 for (let j = EERSTE; j <= LAATSTE; j++) {
-  const x = (j - EERSTE) * PX + 'px';
-  if (j % 10 === 0 || j === EERSTE || j === LAATSTE) {
-    const s = lint.appendChild(document.createElement('span'));
-    s.textContent = j; s.style.left = x; s.className = KAARTEN[j] ? 'kaart' : '';
-  }
-  if (KAARTEN[j]) lint.appendChild(document.createElement('i')).style.left = x;
+  if (j % 10 && j !== EERSTE && j !== LAATSTE) continue;
+  const s = lint.appendChild(document.createElement('span'));
+  s.textContent = j; s.style.left = (j - EERSTE) * PX + 'px';
+  etiketten.push({ j, s, aan: true });
 }
 
 const beeld = {}, klaar = { 1900: true };   // 1900 is de eerste kaart en staat al in de pagina
 for (const img of document.querySelectorAll('#vellen img')) beeld[img.dataset.kaart] = img;
 let zichtbaar = 1900, plek = staat.jaar, rust = 0;
 
-// Jaar, lint en bijschrift volgen de vinger direct. Het beeld wisselt direct als het al geladen is.
+// Jaar, lint en kaartnaam volgen de vinger direct. Het beeld wisselt direct als het al geladen is.
 function toon() {
   const gekozen = dichtstbij(staat.jaar);
   if (klaar[gekozen]) zichtbaar = gekozen;
   for (const k in beeld) beeld[k].classList.toggle('zichtbaar', +k === zichtbaar);
-  const uit = zichtbaar === gekozen ? 'kaart van rond ' + zichtbaar : 'je ziet nog rond ' + zichtbaar;
-  $('jaar').textContent = staat.jaar;
-  $('uit').textContent = uit;
+  const serie = SERIES[zichtbaar];
+  const noot = zichtbaar !== gekozen ? `kaart rond ${gekozen} laadt nog`
+    : Math.abs(staat.jaar - zichtbaar) > 5 ? `dichtstbijzijnde kaart bij ${staat.jaar}` : '';
+  lip.textContent = $('klein').textContent = staat.jaar;
+  $('naam').textContent = serie.naam; $('editie').textContent = serie.editie; $('noot').textContent = noot;
   band.setAttribute('aria-valuenow', staat.jaar);
-  band.setAttribute('aria-valuetext', staat.jaar + ', ' + uit);
-  pil.setAttribute('aria-expanded', staat.open);
-  pil.setAttribute('aria-label', `${staat.open ? 'Verberg' : 'Toon'} tijdlijn. ${staat.jaar}, ${uit}`);
+  band.setAttribute('aria-valuetext', `${staat.jaar}, ${serie.naam}, ${serie.editie}`);
+  terug.setAttribute('aria-label', `Toon tijdlijn. Gekozen jaar ${staat.jaar}`);
 }
 // Een ontbrekend beeld halen we pas op als de vinger stilhoudt of loslaat.
 function haal() {
@@ -158,15 +238,29 @@ function haal() {
   img.src = KAARTEN[gekozen];
   img.decode().catch(() => {}).then(() => { klaar[gekozen] = img.naturalWidth > 0; toon() });
 }
+// Een jaartal staat er helemaal of niet: niet half over de rand en niet onder de rode lijn.
+function etiket() {
+  const half = band.clientWidth / 2 - 8;
+  for (const e of etiketten) {
+    const x = Math.abs((e.j - plek) * PX), aan = x + 15 <= half && x > 19;
+    if (aan !== e.aan) { e.aan = aan; e.s.classList.toggle('weg', !aan) }
+  }
+}
 function zetJaar(waarde) {
   plek = klem(waarde, EERSTE, LAATSTE);
   lint.style.transform = `translate3d(${(EERSTE - plek) * PX}px,0,0)`;
   staat.jaar = Math.round(plek);
-  toon();
+  etiket(); toon();
   clearTimeout(rust); rust = setTimeout(haal, 200);
 }
+function open(aan) {
+  if (staat.open === aan) return;
+  staat.open = aan;
+  tijd.classList.toggle('dicht', !aan);
+  bewaar();
+}
 
-/* ---------- Tijdlijn: overal vastpakken, het lint schuift onder de pil door ---------- */
+/* ---------- Tijdlijn: overal vastpakken, het lint schuift onder de rode lijn door ---------- */
 let greep = null, bewogen = false, glij = 0;
 function land() {   // rol uit naar het dichtstbijzijnde hele jaar
   const van = plek, naar = Math.round(plek), start = performance.now();
@@ -198,7 +292,7 @@ function los(e) {
   if (greep?.id !== e.pointerId) return;
   let v = e.type === 'pointerup' && e.timeStamp - greep.t < 90 ? greep.v : 0, vorig = performance.now();
   greep = null;
-  if (!bewogen) return;
+  if (!bewogen) return land();
   const stap = nu => {
     const dt = nu - vorig; vorig = nu;
     v *= Math.exp(-dt / 260);
@@ -209,7 +303,7 @@ function los(e) {
   };
   glij = requestAnimationFrame(stap);
 }
-for (const deel of [band, pil]) {
+for (const deel of [band, lip]) {
   deel.addEventListener('pointerdown', neer);
   deel.addEventListener('pointermove', schuif);
   deel.addEventListener('pointerup', los);
@@ -225,12 +319,16 @@ band.addEventListener('keydown', e => {
   const stap = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10, Home: -999, End: 999 }[e.key];
   if (stap) { e.preventDefault(); cancelAnimationFrame(glij); zetJaar(staat.jaar + stap) }
 });
-// Tikken op de pil verbergt of toont de band. De kaart en de pil blijven staan.
-pil.addEventListener('click', e => {
-  if (e.detail && bewogen) { bewogen = false; return }
-  staat.open = !staat.open;
-  tijd.classList.toggle('dicht', !staat.open);
-  toon(); bewaar();
+// De kaart aanraken verbergt de tijdlijn. Dit knopje haalt hem terug.
+terug.addEventListener('click', () => { open(true); etiket() });
+
+/* ---------- Melding voor een nieuwe versie. Alleen een voorbeeld, te zien met ?update=1 ---------- */
+if (new URLSearchParams(location.search).get('update') === '1') $('nieuw').hidden = false;
+$('later').addEventListener('click', () => { $('nieuw').hidden = true });
+$('bijwerken').addEventListener('click', () => {   // doet alsof: zelfde kaart, zelfde jaar, gewone adres
+  bewaar();
+  const adres = new URL(location.href); adres.searchParams.delete('update');
+  location.replace(adres);
 });
 
 /* ---------- Kaart: slepen, knijpen, dubbeltik, muiswiel ---------- */
@@ -238,14 +336,14 @@ const kaart = $('kaart'), vellen = $('vellen'), vingers = new Map();
 let kaartGlij = 0, spoor = null, vorigeTik = { t: 0, x: 0, y: 0 }, bewaarLater = 0;
 const kleinst = () => Math.max(kaart.clientWidth / BREED, kaart.clientHeight / HOOG);
 function teken() {
-  const w = kaart.clientWidth, h = kaart.clientHeight, z = staat.z = klem(+staat.z || 2, kleinst(), 6);
+  const w = kaart.clientWidth, h = kaart.clientHeight, z = staat.z = klem(+staat.z || .8, kleinst(), GROOTST);
   staat.cx = klem(+staat.cx || 0, w / 2 / z, BREED - w / 2 / z);
   staat.cy = klem(+staat.cy || 0, h / 2 / z, HOOG - h / 2 / z);
   vellen.style.transform = `translate3d(${w / 2 - staat.cx * z}px,${h / 2 - staat.cy * z}px,0) scale(${z})`;
   clearTimeout(bewaarLater); bewaarLater = setTimeout(bewaar, 300);
 }
 function zoom(factor, x, y) {   // het punt onder (x, y) blijft liggen
-  const w = kaart.clientWidth, h = kaart.clientHeight, oud = staat.z, nieuw = klem(oud * factor, kleinst(), 6);
+  const w = kaart.clientWidth, h = kaart.clientHeight, oud = staat.z, nieuw = klem(oud * factor, kleinst(), GROOTST);
   staat.cx += (x - w / 2) * (1 / oud - 1 / nieuw);
   staat.cy += (y - h / 2) * (1 / oud - 1 / nieuw);
   staat.z = nieuw;
@@ -256,6 +354,7 @@ function gebaar() {
 }
 kaart.addEventListener('pointerdown', e => {
   if (e.button) return;
+  open(false); $('bron').open = false;
   cancelAnimationFrame(kaartGlij);
   kaart.setPointerCapture(e.pointerId);
   vingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -307,11 +406,11 @@ function kaartLos(e) {
 kaart.addEventListener('pointerup', kaartLos);
 kaart.addEventListener('pointercancel', kaartLos);
 kaart.addEventListener('wheel', e => {
-  e.preventDefault(); cancelAnimationFrame(kaartGlij);
+  e.preventDefault(); cancelAnimationFrame(kaartGlij); open(false);
   zoom(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002)), e.clientX, e.clientY); teken();
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());   // Safari: de pagina zelf zoomt niet mee
-addEventListener('resize', teken);
+addEventListener('resize', () => { teken(); etiket() });
 
 tijd.classList.toggle('dicht', !staat.open);
 teken();
