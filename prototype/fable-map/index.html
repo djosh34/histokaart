@@ -1,16 +1,18 @@
 <!doctype html>
 <!--
-Wegwerpproef bij issue #30. Geen productiecode.
+Wegwerpproef, geen productiecode.
 
-Vraag: werkt een tijdlijn die altijd in beeld blijft, met alleen een rode lijn, en
-linksboven niets dan de kaartserie met haar eigen jaar, op een telefoon in Safari?
+Vraag: werkt de goedgekeurde bediening (rode lijn, vaste tijdlijn, kaartlabel) ook op de echte
+historische kaarten van heel Nederland, voor elk jaar van 1815 tot en met 2026?
 
-Draaien: open dit bestand in een browser. Geen build, geen server.
-Met ?update=1 achter het adres verschijnt de melding "Nieuwe versie beschikbaar". Beide knoppen
-halen alleen de melding en ?update=1 weg. Er wordt niets herladen en er is geen service worker.
-De twee kaartbeelden staan ernaast: area-1850.webp en area-1900.webp.
-Beide dekken dezelfde RD-rechthoek, 111700,475400 tot 131700,499400 (20 bij 24 km).
-Zoomen wisselt hier niet van kaartserie en de rest van Nederland ontbreekt. Dat hoort bij de echte app.
+Draaien: open dit bestand in een browser met internet. Geen build, geen server, geen service worker.
+  index.html                  laatste plek, zoom en jaar, de eerste keer Amsterdam
+  index.html?city=amsterdam   Amsterdam, RD 121700,487400, niveau 9
+  index.html?city=haarlem     Haarlem, RD 103650,488350, niveau 9
+  index.html?update=1         met de melding "Nieuwe versie beschikbaar" (mag naast city)
+
+De kaart bestaat uit gewone <img>-tegels, rechtstreeks van de openbare Topotijdreis-diensten van
+Esri Nederland. Bron: Kadaster. Alleen de tegels in beeld worden opgevraagd. Er staat geen kaart in Git.
 -->
 <html lang="nl">
 <meta charset="utf-8">
@@ -39,33 +41,27 @@ body {
 }
 button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; touch-action: manipulation }
 
-/* Kaart. Beide vellen liggen op elkaar in een blok. Alleen de kaart verplaatst dat blok. */
+/* Kaart. Elke laag is één dienst op één tegelniveau. Nieuwe lagen komen bovenop, oude blijven tot de nieuwe dekt. */
 #kaart { position: fixed; inset: 0; overflow: hidden; touch-action: none; cursor: grab }
 #kaart:active { cursor: grabbing }
-#vellen { position: absolute; left: 0; top: 0; width: 1800px; height: 2160px; transform-origin: 0 0; will-change: transform }
-#vellen img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 0s .14s }
-#vellen img.zichtbaar { opacity: 1; z-index: 1; transition: opacity .14s linear }
+.laag { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform }
+.laag img { position: absolute; width: 256px; height: 256px; pointer-events: none; opacity: 0; transition: opacity .12s linear }
+.laag img.er { opacity: 1 }
 
 /* Bovenrand: links welke kaart je ziet, rechts de bronnen, daaronder zo nodig de melding. */
 #boven {
   position: fixed; top: calc(6px + var(--boven)); left: calc(8px + var(--links)); right: calc(8px + var(--rechts));
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; pointer-events: none;
 }
-#welke, #bron summary { white-space: nowrap }
 #welke {
-  display: flex; justify-self: start; max-width: 100%; height: 30px; margin: 0; padding: 0 9px; border-radius: 5px;
-  background: var(--inkt); color: var(--munt); font-size: 15px; line-height: 30px; font-variant-numeric: tabular-nums;
+  justify-self: start; max-width: 100%; margin: 0; padding: 5px 9px; border-radius: 5px;
+  background: var(--inkt); color: var(--krijt); font-size: 15px; font-weight: 600; line-height: 20px;
 }
-/* Bij ruimtegebrek kort eerst de bronregel in, dan de naam. Het jaar van de kaart blijft heel. */
-#welke b { min-width: 0; margin-right: 7px; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--krijt) }
-#welke span { flex: none }
-#bron .kort, .krap #bron .lang { display: none }
-.krap #bron .kort { display: inline }
 
 #bron { position: relative; pointer-events: auto }
 #bron summary {
   position: relative; display: block; width: fit-content; margin-left: auto; height: 20px; padding: 0 6px;
-  border-radius: 4px; background: #f8fffdd9; font-size: 10px; line-height: 20px; cursor: pointer; list-style: none;
+  border-radius: 4px; background: #f8fffdd9; font-size: 10px; line-height: 20px; white-space: nowrap; cursor: pointer; list-style: none;
 }
 #bron summary::-webkit-details-marker { display: none }
 #bron summary::before { content: ''; position: absolute; inset: -8px -8px -16px -10px }   /* raakvlak van 44 px */
@@ -80,7 +76,6 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
 #bron p { margin: 0 0 6px }
 #bron p:last-child { margin: 0; opacity: .75 }
 #bron a { color: inherit; text-underline-offset: 2px; display: inline-block; padding: 3px 0 }
-#bron p:nth-child(2) a { margin-right: 14px }
 #bron[open] ~ #nieuw { display: none }   /* de melding wijkt zolang de bronnen open staan, met raakvlak en al */
 
 /* Melding: een platte regel die bij het kaartlabel hoort, zonder zwevende kaart. */
@@ -147,24 +142,19 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
   #bron p { margin-bottom: 2px }
   #bron a { padding: 2px 0 }
 }
-@media (prefers-reduced-motion: reduce) { #lint span, #vellen img { transition: none !important } }
+@media (prefers-reduced-motion: reduce) { #lint span, .laag img { transition: none !important } }
 </style>
 
-<div id="kaart">
-  <div id="vellen">
-    <img data-kaart="1850" alt="" draggable="false">
-    <img data-kaart="1900" alt="" draggable="false">
-  </div>
-</div>
+<div id="kaart"></div>
 
 <div id="boven">
-  <p id="welke"><b id="naam"></b><span id="editie"></span></p>
+  <p id="welke"></p>
   <details id="bron">
-    <summary aria-label="Bronnen: Kadaster, WENR, RCE"><span class="lang">© Kadaster, WENR, RCE</span><span class="kort">© Bronnen</span></summary>
+    <summary>Bron: Kadaster</summary>
     <div>
-      <p>Kaartbeelden van Kadaster, Wageningen Environmental Research en de Rijksdienst voor het Cultureel Erfgoed. <a href="https://creativecommons.org/licenses/by/4.0/deed.nl">CC BY 4.0</a>, bijgesneden en verkleind.</p>
-      <p><a href="https://www.nationaalgeoregister.nl/geonetwork/srv/dut/catalog.search#/metadata/472acde4-fe0e-4f84-8650-98459d9ebc9d">Bonnebladen rond 1900</a> <a href="https://www.nationaalgeoregister.nl/geonetwork/srv/dut/catalog.search#/metadata/abdb85ea-523e-474d-9b4a-399446dc8e21">Topografische Militaire Kaart 1850, nettekeningen</a></p>
-      <p>Proef met 20 bij 24 km rond Amsterdam. Het jaar per kaartblad is niet nagekeken. Zoomen wisselt hier nog niet van kaartserie.</p>
+      <p>Bron: Kadaster. De kaarten komen als tegels van <a href="https://www.topotijdreis.nl/">Topotijdreis</a>, een dienst van Kadaster en Esri Nederland.</p>
+      <p id="series"></p>
+      <p>Proef. Linksboven staat de kaartserie die Topotijdreis bij dit jaar en deze zoom noemt. Het jaar van het kaartblad zelf is hier niet bekend.</p>
     </div>
   </details>
   <div id="nieuw" role="status" hidden>
@@ -184,23 +174,53 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
 
 <script>
 const EERSTE = 1815, LAATSTE = 2026, PX = 8;      // lint: 8 px per jaar
-const BREED = 1800, HOOG = 2160;                  // beide vellen, in beeldpunten
-const GROOTST = 3;                                // verder inzoomen maakt de proefbeelden alleen waziger
-const KAARTEN = { 1850: 'area-1850.webp', 1900: 'area-1900.webp' };
-// Serie en jaar van de kaart zelf, volgens het Nationaal Georegister. "Ca." is een schatting.
-const SERIES = {
-  1850: { naam: 'TMK', editie: 'ca. 1850' },
-  1900: { naam: 'Bonnebladen', editie: 'ca. 1900' },
-};
-const dichtstbij = jaar => jaar < 1875 ? 1850 : 1900;
 const $ = id => document.getElementById(id);
 const klem = (v, min, max) => Math.min(max, Math.max(min, v));
 
-// Laatste stand. Eerste bezoek: 1900, Amsterdam in het midden.
-const staat = { jaar: 1900, cx: 915, cy: 1100, z: .8 };
-try { Object.assign(staat, JSON.parse(localStorage.getItem('histokaart-proef-5'))) } catch {}
-staat.jaar = klem(Math.round(+staat.jaar) || 1900, EERSTE, LAATSTE);
-delete staat.open;   // ronde 5 kon de tijdlijn verbergen, die stand telt niet meer
+/* ---------- Catalogus, afgeleid van years.csv: 212 jaren, 185 diensten ---------- */
+const DIENSTEN = 'https://tiles.arcgis.com/tiles/nSZVuSZjHpEZZbRo/arcgis/rest/services/Historische_tijdreis_';
+// Deze jaren delen één dienst, bijvoorbeeld Historische_tijdreis_1836_1849. Elk ander jaar heeft Historische_tijdreis_JAAR.
+const GEDEELD = [[1816, 1819], [1823, 1829], [1830, 1835], [1836, 1849]];
+const periode = j => GEDEELD.find(([a, b]) => j >= a && j <= b) || [j, j];
+const dienst = j => periode(j)[0] === periode(j)[1] ? '' + j : periode(j).join('_');
+// Kaartserie per zoomtrap vanaf het genoemde jaar, in de woorden van Topotijdreis (viewer_zoom_0, 4.5, 6.5, 8.5).
+// 2026 staat alleen in de catalogus en heeft dezelfde vermelding als 2025.
+const SERIES = [
+  [1815, "Postroutekaart", "Postroutekaart", "Krayenhoffkaart", "Krayenhoffkaart & Tranchotkaart"],
+  [1816, "Algemene Kaart Nederland", "Algemene Kaart Nederland", "Krayenhoffkaart", "Krayenhoffkaart & Tranchotkaart"],
+  [1836, "Algemene Kaart Nederland", "Algemene Kaart Nederland", "Nettekeningen", "Nettekeningen & Tranchotkaart"],
+  [1850, "Algemene Kaart Nederland", "Algemene Kaart Nederland", "Topografische Militaire Kaart", "Topografische Militaire Kaart"],
+  [1864, "Algemene Kaart Nederland", "Algemene Kaart Nederland", "Topografische Militaire Kaart", "Topografische Militaire Kaart & Bonnebladen"],
+  [1867, "Algemene Kaart Nederland", "Topografische Militaire Kaart & Topografische Kaart 200D", "Topografische Militaire Kaart", "Topografische Militaire Kaart & Bonnebladen"],
+  [1868, "Algemene Kaart Nederland", "Topografische Kaart 200D", "Topografische Militaire Kaart", "Topografische Militaire Kaart & Bonnebladen"],
+  [1889, "Gemeentekaart", "Topografische Kaart 200D", "Topografische Militaire Kaart", "Topografische Militaire Kaart & Bonnebladen"],
+  [1903, "Gemeentekaart", "Topografische Kaart 200D", "Topografische Militaire Kaart & TOP50", "Topografische Militaire Kaart & Bonnebladen"],
+  [1935, "Gemeentekaart", "Topografische Kaart 200D", "Topografische Militaire Kaart & TOP50", "Topografische Militaire Kaart, Bonnebladen & TOP25"],
+  [1936, "Gemeentekaart", "Topografische Kaart 200D", "TOP50", "Bonnebladen & TOP25"],
+  [1950, "Gemeentekaart", "Topografische Kaart 200D", "TOP50", "TOP25"],
+  [1960, "Gemeentekaart", "ESSO Autokaart", "TOP50", "TOP25"],
+  [1996, "Gemeentekaart", "Wegenkaart", "TOP50", "TOP25"],
+  [2015, "Gemeentekaart", "TOP250", "TOP50", "TOP25"],
+];
+const series = j => SERIES.findLast(s => s[0] <= j).slice(1);
+const trap = n => n <= 4 ? 0 : n <= 6 ? 1 : n <= 8 ? 2 : 3;   // t/m 1:768.000, 1:192.000, 1:48.000, 1:6.000
+
+/* ---------- Tegelrooster in RD (EPSG:28992), zoals de diensten het zelf opgeven ---------- */
+const X0 = -30515500, Y0 = 31112400, R0 = 3251.206502413005, T = 256;
+const res = n => R0 / 2 ** n;                                  // meter per beeldpunt
+const niveau = n => klem(Math.round(n + .3), 0, 11);           // tegelniveau bij een zoomstand
+const ZMIN = 2.5, ZMAX = 12.5;
+const STEDEN = { amsterdam: [121700, 487400], haarlem: [103650, 488350] };
+
+// Laatste stand: jaar, RD-midden en zoom. Oude standen van de twee proefbeelden tellen alleen nog voor het jaar.
+const staat = { jaar: 1900, x: 121700, y: 487400, n: 9 };
+try {
+  const oud = JSON.parse(localStorage.getItem('histokaart-proef-5'));
+  for (const k in staat) if (Number.isFinite(oud[k])) staat[k] = oud[k];
+} catch {}
+staat.jaar = klem(Math.round(staat.jaar), EERSTE, LAATSTE);
+const stad = STEDEN[(new URLSearchParams(location.search).get('city') || '').toLowerCase()];
+if (stad) { [staat.x, staat.y] = stad; staat.n = 9 }
 const bewaar = () => { try { localStorage.setItem('histokaart-proef-5', JSON.stringify(staat)) } catch {} };
 
 /* ---------- Jaar en kaartbeeld ---------- */
@@ -213,37 +233,22 @@ for (let j = EERSTE; j <= LAATSTE; j++) {
   etiketten.push({ j, s, aan: true });
 }
 
-// De pagina begint zonder beeld. Alleen het vel bij het bewaarde jaar wordt meteen opgehaald.
-const beeld = {}, klaar = {};
-for (const img of document.querySelectorAll('#vellen img')) beeld[img.dataset.kaart] = img;
-let zichtbaar = dichtstbij(staat.jaar), plek = staat.jaar, rust = 0;
-function laad(k) {
-  const img = beeld[k];
-  if (img.getAttribute('src')) return;
-  img.src = KAARTEN[k];
-  img.decode().catch(() => {}).then(() => { klaar[k] = img.naturalWidth > 0; toon() });
-}
-laad(zichtbaar);
+let plek = staat.jaar, rust = 0, getoond = null;
 
-// Het jaar onderaan volgt de vinger. Linksboven staat alleen welke kaart er werkelijk ligt.
+// Het jaar onderaan volgt de vinger meteen. Linksboven staat de serie van de laag die werkelijk in beeld is.
 function toon() {
-  const gekozen = dichtstbij(staat.jaar);
-  if (klaar[gekozen]) zichtbaar = gekozen;
-  for (const k in beeld) beeld[k].classList.toggle('zichtbaar', +k === zichtbaar);
-  const serie = SERIES[zichtbaar];
+  const g = getoond || { jaar: staat.jaar, n: niveau(staat.n) }, naam = series(g.jaar)[trap(g.n)];
   lip.textContent = staat.jaar;
-  if ($('naam').textContent !== serie.naam) { $('naam').textContent = serie.naam; $('editie').textContent = serie.editie; pas() }
+  if ($('welke').textContent !== naam) $('welke').textContent = naam;
   band.setAttribute('aria-valuenow', staat.jaar);
-  band.setAttribute('aria-valuetext', `${staat.jaar}, kaart: ${serie.naam} ${serie.editie}`);
+  band.setAttribute('aria-valuetext', `${staat.jaar}, kaart: ${naam}`);
 }
-// Een ontbrekend beeld halen we pas op als de vinger stilhoudt of loslaat.
-function haal() { bewaar(); laad(dichtstbij(staat.jaar)) }
-// Past de serienaam niet naast de bronregel, dan wordt de bronregel kort.
-function pas() {
-  const boven = $('boven'), naam = $('naam');
-  boven.classList.remove('krap');
-  boven.classList.toggle('krap', naam.scrollWidth > naam.clientWidth);
-}
+// Tegels voor een ander jaar halen we pas op als de vinger even stilhoudt of loslaat, niet voor elk jaar onderweg.
+function haal() { bewaar(); vul() }
+$('bron').addEventListener('toggle', () => {
+  const [a, b] = periode(staat.jaar);
+  $('series').textContent = `Kaartlaag ${a === b ? a : a + ' tot en met ' + b}. Van ver naar dichtbij: ${[...new Set(series(staat.jaar))].join(', ')}.`;
+});
 // Een jaartal staat er helemaal of niet: niet half over de rand en niet onder de rode lijn.
 function etiket() {
   const half = band.clientWidth / 2 - 8;
@@ -257,7 +262,7 @@ function zetJaar(waarde) {
   lint.style.transform = `translate3d(${(EERSTE - plek) * PX}px,0,0)`;
   staat.jaar = Math.round(plek);
   etiket(); toon();
-  clearTimeout(rust); rust = setTimeout(haal, 200);
+  clearTimeout(rust); rust = setTimeout(haal, 150);
 }
 /* ---------- Tijdlijn: overal vastpakken, het lint schuift onder de rode lijn door ---------- */
 let greep = null, bewogen = false, glij = 0;
@@ -337,23 +342,75 @@ $('later').addEventListener('click', meldingWeg);
 document.addEventListener('visibilitychange', () => { if (document.hidden) bewaar() });
 addEventListener('pagehide', bewaar);
 
-/* ---------- Kaart: slepen, knijpen, dubbeltik, muiswiel ---------- */
-const kaart = $('kaart'), vellen = $('vellen'), vingers = new Map();
+/* ---------- Kaart: tegels ---------- */
+const kaart = $('kaart'), vingers = new Map();
 const vang = (deel, id) => { try { deel.setPointerCapture(id) } catch {} };
-let kaartGlij = 0, spoor = null, vorigeTik = { t: 0, x: 0, y: 0 }, bewaarLater = 0;
-const kleinst = () => Math.max(kaart.clientWidth / BREED, kaart.clientHeight / HOOG);
+let kaartGlij = 0, spoor = null, vorigeTik = { t: 0, x: 0, y: 0 }, bewaarLater = 0, vulLater = 0, vaart = 0;
+let lagen = [];   // lagen[0] is de laag die we willen zien, de rest ligt eronder tot die dekt
+
+const weg = img => { img.onload = img.onerror = null; img.removeAttribute('src'); img.remove() };   // breekt ook een lopend verzoek af
+function ruim(l) { for (const img of l.tegels.values()) weg(img); l.el.remove() }
+function plaats(l) {
+  const r = res(staat.n), m = T * res(l.n);
+  const x = (X0 + l.c0 * m - staat.x) / r + kaart.clientWidth / 2, y = (staat.y - Y0 + l.r0 * m) / r + kaart.clientHeight / 2;
+  l.el.style.transform = `translate3d(${x}px,${y}px,0) scale(${2 ** (staat.n - l.n)})`;
+}
+// Vraagt alleen de tegels op die nu in beeld zijn, voor het gekozen jaar en het huidige niveau.
+function vul() {
+  const n = niveau(staat.n), d = dienst(staat.jaar), sleutel = d + '/' + n, m = T * res(n);
+  let l = lagen[0];
+  if (l?.sleutel !== sleutel) {
+    if (l) for (const [k, img] of l.tegels) if (!img.af) { weg(img); l.tegels.delete(k) }   // achterhaald: niet meer afwachten
+    l = { sleutel, jaar: staat.jaar, n, c0: Math.floor((staat.x - X0) / m), r0: Math.floor((Y0 - staat.y) / m), tegels: new Map() };
+    l.el = kaart.appendChild(document.createElement('div')); l.el.className = 'laag';
+    lagen.unshift(l);
+    while (lagen.length > 3) ruim(lagen.pop());
+    plaats(l);
+  }
+  const hw = kaart.clientWidth / 2 * res(staat.n), hh = kaart.clientHeight / 2 * res(staat.n);
+  const c1 = Math.floor((staat.x - hw - X0) / m), c2 = Math.floor((staat.x + hw - X0) / m);
+  const r1 = Math.floor((Y0 - staat.y - hh) / m), r2 = Math.floor((Y0 - staat.y + hh) / m);
+  for (const [k, img] of l.tegels) {
+    const [r, c] = k.split('/');
+    if (c < c1 - 1 || c > c2 + 1 || r < r1 - 1 || r > r2 + 1) { weg(img); l.tegels.delete(k) }
+  }
+  for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) {
+    const k = r + '/' + c;
+    if (l.tegels.has(k)) continue;
+    const img = new Image();
+    img.alt = ''; img.draggable = false;
+    img.style.left = (c - l.c0) * T + 'px'; img.style.top = (r - l.r0) * T + 'px';
+    img.onload = img.onerror = e => { img.af = true; if (e.type === 'load') img.classList.add('er'); dekt(l) };
+    img.src = `${DIENSTEN}${d}/MapServer/tile/${n}/${r}/${c}`;
+    l.tegels.set(k, img); l.el.appendChild(img);
+  }
+  dekt(l);
+}
+// Is de bovenste laag binnen, dan mogen de oudere eronder weg. Zo wordt het scherm nooit leeg.
+function dekt(l) {
+  if (l !== lagen[0]) return;
+  let gelukt = 0;
+  for (const img of l.tegels.values()) { if (!img.af) return; if (img.classList.contains('er')) gelukt++ }
+  if (!gelukt) return;
+  while (lagen.length > 1) ruim(lagen.pop());
+  getoond = l; toon();
+}
 function teken() {
-  const w = kaart.clientWidth, h = kaart.clientHeight, z = staat.z = klem(+staat.z || .8, kleinst(), GROOTST);
-  staat.cx = klem(+staat.cx || 0, w / 2 / z, BREED - w / 2 / z);
-  staat.cy = klem(+staat.cy || 0, h / 2 / z, HOOG - h / 2 / z);
-  vellen.style.transform = `translate3d(${w / 2 - staat.cx * z}px,${h / 2 - staat.cy * z}px,0) scale(${z})`;
+  staat.n = klem(staat.n, ZMIN, ZMAX);
+  staat.x = klem(staat.x, 0, 290000); staat.y = klem(staat.y, 290000, 650000);   // Nederland in RD
+  for (const l of lagen) plaats(l);
+  // Niet bij elke stap tegels vragen, en tijdens een snelle uitrol helemaal niet.
+  if (!vulLater) vulLater = setTimeout(() => { vulLater = 0; vaart > 1.2 ? teken() : vul() }, 120);
   clearTimeout(bewaarLater); bewaarLater = setTimeout(bewaar, 300);
 }
+
+/* ---------- Kaart: slepen, knijpen, dubbeltik, muiswiel ---------- */
+function schuifKaart(dx, dy) { staat.x -= dx * res(staat.n); staat.y += dy * res(staat.n) }
 function zoom(factor, x, y) {   // het punt onder (x, y) blijft liggen
-  const w = kaart.clientWidth, h = kaart.clientHeight, oud = staat.z, nieuw = klem(oud * factor, kleinst(), GROOTST);
-  staat.cx += (x - w / 2) * (1 / oud - 1 / nieuw);
-  staat.cy += (y - h / 2) * (1 / oud - 1 / nieuw);
-  staat.z = nieuw;
+  const oud = staat.n, nieuw = klem(oud + Math.log2(factor), ZMIN, ZMAX), dr = res(oud) - res(nieuw);
+  staat.x += (x - kaart.clientWidth / 2) * dr;
+  staat.y -= (y - kaart.clientHeight / 2) * dr;
+  staat.n = nieuw;
 }
 function gebaar() {
   const [a, b = a] = vingers.values();
@@ -362,7 +419,7 @@ function gebaar() {
 function kaartNeer(e, deel) {
   if (e.button) return;
   $('bron').open = false;
-  cancelAnimationFrame(kaartGlij);
+  cancelAnimationFrame(kaartGlij); vaart = 0;
   vang(deel, e.pointerId);
   vingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   spoor = vingers.size === 1 ? { x0: e.clientX, y0: e.clientY, t0: e.timeStamp, t: e.timeStamp, vx: 0, vy: 0, ver: 0 } : null;
@@ -378,8 +435,7 @@ function kaartBeweeg(e) {
   vingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   const na = gebaar();
   if (voor.d && na.d) zoom(na.d / voor.d, na.x, na.y);
-  staat.cx -= (na.x - voor.x) / staat.z;
-  staat.cy -= (na.y - voor.y) / staat.z;
+  schuifKaart(na.x - voor.x, na.y - voor.y);
   teken();
   if (spoor) {
     const dt = e.timeStamp - spoor.t;
@@ -410,8 +466,9 @@ function kaartLos(e) {
   const stap = nu => {
     const dt = nu - vorig; vorig = nu;
     vx *= Math.exp(-dt / 325); vy *= Math.exp(-dt / 325);
-    if (Math.hypot(vx, vy) < .03) return;
-    staat.cx -= vx * dt / staat.z; staat.cy -= vy * dt / staat.z; teken();
+    vaart = Math.hypot(vx, vy);
+    if (vaart < .03) { vaart = 0; return teken() }
+    schuifKaart(vx * dt, vy * dt); teken();
     kaartGlij = requestAnimationFrame(stap);
   };
   kaartGlij = requestAnimationFrame(stap);
@@ -419,14 +476,14 @@ function kaartLos(e) {
 kaart.addEventListener('pointerup', kaartLos);
 kaart.addEventListener('pointercancel', kaartLos);
 kaart.addEventListener('wheel', e => {
-  e.preventDefault(); cancelAnimationFrame(kaartGlij);
+  e.preventDefault(); cancelAnimationFrame(kaartGlij); vaart = 0;
   zoom(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002)), e.clientX, e.clientY); teken();
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());   // Safari: de pagina zelf zoomt niet mee
-addEventListener('resize', () => { teken(); etiket(); pas() });
+addEventListener('resize', () => { teken(); etiket() });
 
 teken();
 zetJaar(staat.jaar);
-haal();
+vul();
 </script>
 </html>
