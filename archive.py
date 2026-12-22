@@ -9,7 +9,6 @@ import http.client
 import json
 import os
 from pathlib import Path
-import re
 import sys
 import time
 from urllib.parse import urlsplit
@@ -212,6 +211,9 @@ class Archive:
         return data
 
     def baseline(self, rows):
+        saved = HOME / 'topotijdreis/sources/pdok-top250.xml'
+        require(releases(250, saved.read_bytes()) == [r for r in rows if r['scale'] == 250],
+                'TOP250 feed changed since the initial copy')
         require(self.objects[PRIOR][0] == 23652, 'Unexpected initial manifest')
         prior = json.loads(self.verify(PRIOR, PRIOR_HASH))
         for item in prior['maps']:
@@ -245,21 +247,35 @@ class Archive:
 
     def stage(self, row, path):
         size = row['size']
-        if path.exists():
-            require(path.stat().st_size == size, 'Staged ZIP size mismatch')
-            return
         partial = self.folder / 'incomplete'
+        pending = self.state.get('pending')
+        if pending:
+            require(pending['source'] == row, 'Staged package no longer matches feed')
+            if 'sha256' in pending:
+                if not path.exists():
+                    partial.rename(path)
+                with path.open('rb') as f:
+                    require(digest(f) == pending['sha256'], 'Staged ZIP changed')
+                return pending['sha256']
+        else:
+            require(not path.exists() and not partial.exists(), 'Untracked scratch file')
+            self.state['pending'] = dict(source=row)
         self.reserve('pdok', size)
         time.sleep(1)
+        sha = hashlib.sha256()
         with request(row['url'], service='PDOK') as r, partial.open('wb') as f:
             require(int(r.getheader('Content-Length')) == size, 'PDOK length mismatch')
             while f.tell() < size:
                 data = r.read(min(1024**2, size - f.tell()))
                 require(data, 'Short PDOK download')
                 f.write(data)
+                sha.update(data)
             f.flush()
             os.fsync(f.fileno())
-        partial.replace(path)
+        self.state['pending']['sha256'] = sha.hexdigest()
+        self.save()
+        partial.rename(path)
+        return sha.hexdigest()
 
     def copy(self, row):
         label = f"TOP{row['scale']} {row['year']}"
@@ -275,7 +291,7 @@ class Archive:
                     path.unlink()
                 return
         print(f"Staging {label}: {row['size']} bytes", flush=True)
-        self.stage(row, path)
+        expected = self.stage(row, path)
         sheets = index(path)
         hashes = {s['sha256'] for s in sheets}
         require(len(hashes) == len(sheets) and hashes.isdisjoint(self.sheets),
@@ -290,8 +306,10 @@ class Archive:
                 sha.update(block)
                 parts.append(self.store(block))
                 print(f'{label}: verified {f.tell()} bytes', flush=True)
-        package = dict(row, sha256=sha.hexdigest(), parts=parts, sheets=sheets)
+        require(sha.hexdigest() == expected, 'Staged ZIP changed during upload')
+        package = dict(row, sha256=expected, parts=parts, sheets=sheets)
         done.append(package)
+        del self.state['pending']
         self.save()
         path.unlink()
         print(f'{label}: {len(sheets)} sheets, scratch removed', flush=True)
@@ -299,8 +317,13 @@ class Archive:
     def run(self, rows, check):
         self.baseline(rows)
         todo = [row for row in rows if row['scale'] != 250]
-        size = sum(row['size'] for row in todo[len(self.state['packages']):])
-        require(self.state['pdok'] + size <= 60 * GB, 'PDOK reservation limit')
+        done = self.state['packages']
+        require(len(done) <= len(todo) and all(row.items() <= package.items()
+                for row, package in zip(todo, done)), 'PDOK catalog changed')
+        size = sum(row['size'] for row in todo[len(done):])
+        pending = self.state.get('pending', {})
+        staged = pending['source']['size'] if 'sha256' in pending else 0
+        require(self.state['pdok'] + size - staged <= 60 * GB, 'PDOK reservation limit')
         require(self.state['read'] + size + 10**7 <= 100 * GB, 'B2 traffic reservation limit')
         require(sum(n for n, _ in self.objects.values()) + size + 10**7 <= 100 * GB,
                 'B2 storage reservation limit')

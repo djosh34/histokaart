@@ -1,4 +1,5 @@
 import hashlib
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import time
@@ -36,7 +37,20 @@ class Transfer(unittest.TestCase):
         with zipfile.ZipFile(self.stage, 'w') as z:
             z.writestr('folder/sheet-2021.tif', b'unchanged image')
         self.data = self.stage.read_bytes()
+        self.stage.unlink()
         self.row = dict(year=2023, scale=25, url='example', size=len(self.data))
+        delay = patch.object(a.time, 'sleep')
+        delay.start()
+        self.addCleanup(delay.stop)
+        request = patch.object(a, 'request', side_effect=self.download)
+        self.request = request.start()
+        self.addCleanup(request.stop)
+
+    def download(self, url, service):
+        self.assertEqual((url, service), ('example', 'PDOK'))
+        stream = BytesIO(self.data)
+        stream.getheader = lambda name: str(self.row['size'])
+        return stream
 
     def restart(self):
         archive = a.Archive(self.folder, self.storage)
@@ -54,6 +68,7 @@ class Transfer(unittest.TestCase):
         archive = self.restart()
         archive.copy(self.row)
         self.assertFalse(self.stage.exists())
+        self.request.assert_called_once()
         self.assertEqual(archive.state['read'], len(self.data) + 50)
         package, = archive.state['packages']
         self.assertEqual(package['sheets'][0]['member'], 'folder/sheet-2021.tif')
@@ -85,8 +100,24 @@ class Transfer(unittest.TestCase):
             self.restart().store(b'excess')
         self.assertEqual(len(self.storage.files), 7)
 
+    def test_untracked_file_is_untouched(self):
+        self.stage.write_bytes(self.data)
+        with self.assertRaisesRegex(a.Stop, 'Untracked'):
+            self.restart().copy(self.row)
+        self.assertEqual(self.data, self.stage.read_bytes())
+        self.request.assert_not_called()
+
+    def test_short_download_counts_against_limit(self):
+        with patch.object(self, 'data', self.data[:-1]):
+            with self.assertRaisesRegex(a.Stop, 'Short'):
+                self.restart().copy(self.row)
+        archive = self.restart()
+        archive.copy(self.row)
+        self.assertEqual(archive.state['pdok'], 2 * len(self.data))
+        self.assertFalse((self.folder / 'incomplete').exists())
+
     def test_bad_zip_is_not_removed(self):
-        self.stage.write_bytes(b'?' * len(self.data))
+        self.data = b'?' * len(self.data)
         with self.assertRaises(zipfile.BadZipFile):
             self.restart().copy(self.row)
         self.assertTrue(self.stage.exists())
