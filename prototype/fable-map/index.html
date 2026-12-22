@@ -41,11 +41,16 @@ body {
 }
 button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; touch-action: manipulation }
 
-/* Kaart. Elke laag is één dienst op één tegelniveau. Nieuwe lagen komen bovenop, oude blijven tot de nieuwe dekt. */
+/* Kaart. Een laag is één dienst op één tegelniveau. Er is er één in beeld en hooguit één die onzichtbaar laadt. */
 #kaart { position: fixed; inset: 0; overflow: hidden; touch-action: none; cursor: grab }
 #kaart:active { cursor: grabbing }
-.laag { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform }
-.laag img { position: absolute; width: 256px; height: 256px; pointer-events: none; opacity: 0; transition: opacity .12s linear }
+#leeg {   /* ligt onder de tegels: alleen te zien waar geen kaart is */
+  position: absolute; inset: 0; margin: 0; padding: 0 40px; display: grid; place-items: center; text-align: center;
+  font-size: 14px; color: #072f34b3; pointer-events: none;
+}
+.laag { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform; visibility: hidden }
+.laag.toon { visibility: visible }
+.laag img { position: absolute; width: 256px; height: 256px; pointer-events: none; opacity: 0 }
 .laag img.er { opacity: 1 }
 
 /* Bovenrand: links welke kaart je ziet, rechts de bronnen, daaronder zo nodig de melding. */
@@ -57,6 +62,8 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
   justify-self: start; max-width: 100%; margin: 0; padding: 5px 9px; border-radius: 5px;
   background: var(--inkt); color: var(--krijt); font-size: 15px; font-weight: 600; line-height: 20px;
 }
+#noot { display: block; padding-bottom: 1px; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--munt) }
+#noot:empty { display: none }
 
 #bron { position: relative; pointer-events: auto }
 #bron summary {
@@ -142,13 +149,13 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
   #bron p { margin-bottom: 2px }
   #bron a { padding: 2px 0 }
 }
-@media (prefers-reduced-motion: reduce) { #lint span, .laag img { transition: none !important } }
+@media (prefers-reduced-motion: reduce) { #lint span { transition: none !important } }
 </style>
 
-<div id="kaart"></div>
+<div id="kaart"><p id="leeg"></p></div>
 
 <div id="boven">
-  <p id="welke"></p>
+  <p id="welke"><span id="naam"></span><span id="noot"></span></p>
   <details id="bron">
     <summary>Bron: Kadaster</summary>
     <div>
@@ -219,9 +226,14 @@ try {
   for (const k in staat) if (Number.isFinite(oud[k])) staat[k] = oud[k];
 } catch {}
 staat.jaar = klem(Math.round(staat.jaar), EERSTE, LAATSTE);
-const stad = STEDEN[(new URLSearchParams(location.search).get('city') || '').toLowerCase()];
-if (stad) { [staat.x, staat.y] = stad; staat.n = 9 }
 const bewaar = () => { try { localStorage.setItem('histokaart-proef-5', JSON.stringify(staat)) } catch {} };
+// Haalt een parameter uit het adres zonder te herladen. De rest van het adres blijft staan.
+function zonder(naam) {
+  try { const adres = new URL(location.href); adres.searchParams.delete(naam); history.replaceState(history.state, '', adres) } catch {}
+}
+// ?city= is een eenmalige sprong. Daarna geldt weer de bewaarde stand, ook na herladen.
+const stad = STEDEN[(new URLSearchParams(location.search).get('city') || '').toLowerCase()];
+if (stad) { [staat.x, staat.y] = stad; staat.n = 9; bewaar(); zonder('city') }
 
 /* ---------- Jaar en kaartbeeld ---------- */
 const band = $('band'), lint = $('lint'), lip = $('lip');
@@ -233,15 +245,37 @@ for (let j = EERSTE; j <= LAATSTE; j++) {
   etiketten.push({ j, s, aan: true });
 }
 
-let plek = staat.jaar, rust = 0, getoond = null;
+let plek = staat.jaar, rust = 0;
+let getoond = null, wacht = null;   // de laag die in beeld is, en hooguit één laag die nog laadt
 
+// Hoe staat het met de laag voor het gekozen jaar en de huidige zoom?
+function toestand() {
+  const sleutel = dienst(staat.jaar) + '/' + niveau(staat.n);
+  const l = getoond?.sleutel === sleutel ? getoond : wacht?.sleutel === sleutel ? wacht : null;
+  if (!l || l.bezig) return 'laadt';
+  if (l === getoond) return l.mis && !navigator.onLine ? 'offline' : 'goed';
+  return navigator.onLine ? 'geen' : 'offline';   // alles opgevraagd, niets gekregen
+}
 // Het jaar onderaan volgt de vinger meteen. Linksboven staat de serie van de laag die werkelijk in beeld is.
+// Ligt er nog een andere kaartlaag dan het gekozen jaar, dan staat dat erbij. "Kaartlaag" is het jaar van
+// Topotijdreis, niet het jaar waarin het kaartblad is gemaakt. Dat laatste is hier niet bekend.
 function toon() {
-  const g = getoond || { jaar: staat.jaar, n: niveau(staat.n) }, naam = series(g.jaar)[trap(g.n)];
+  const t = toestand(), wat = { laadt: 'laadt…', offline: 'geen verbinding', geen: 'geen kaart gevonden' }[t];
+  const koud = { laadt: 'Kaart laadt…', offline: 'Geen verbinding', geen: 'Geen kaart gevonden' }[t];
+  let naam = koud, noot = '';
+  if (getoond) {
+    const [a, b] = periode(getoond.jaar);
+    naam = series(getoond.jaar)[trap(getoond.n)];
+    if (getoond.d !== dienst(staat.jaar)) noot = `nog kaartlaag ${a === b ? a : a + '–' + b}, ${wat}`;
+    else if (t === 'offline' || t === 'geen') noot = wat;
+  }
   lip.textContent = staat.jaar;
-  if ($('welke').textContent !== naam) $('welke').textContent = naam;
+  if ($('naam').textContent !== naam) $('naam').textContent = naam;
+  if ($('noot').textContent !== noot) $('noot').textContent = noot;
+  const leeg = getoond ? 'Hier ligt geen kaart' : koud;
+  if ($('leeg').textContent !== leeg) $('leeg').textContent = leeg;
   band.setAttribute('aria-valuenow', staat.jaar);
-  band.setAttribute('aria-valuetext', `${staat.jaar}, kaart: ${naam}`);
+  band.setAttribute('aria-valuetext', `${staat.jaar}, kaart: ${naam}${noot && ', ' + noot}`);
 }
 // Tegels voor een ander jaar halen we pas op als de vinger even stilhoudt of loslaat, niet voor elk jaar onderweg.
 function haal() { bewaar(); vul() }
@@ -332,8 +366,7 @@ band.addEventListener('keydown', e => {
 if (new URLSearchParams(location.search).get('update') === '1') $('nieuw').hidden = false;
 // Alleen een voorbeeld: beide knoppen halen de melding en ?update=1 weg, zonder te herladen.
 function meldingWeg() {
-  $('nieuw').hidden = true; bewaar();
-  try { const adres = new URL(location.href); adres.searchParams.delete('update'); history.replaceState(history.state, '', adres) } catch {}
+  $('nieuw').hidden = true; bewaar(); zonder('update');
 }
 $('bijwerken').addEventListener('click', meldingWeg);
 $('later').addEventListener('click', meldingWeg);
@@ -346,61 +379,90 @@ addEventListener('pagehide', bewaar);
 const kaart = $('kaart'), vingers = new Map();
 const vang = (deel, id) => { try { deel.setPointerCapture(id) } catch {} };
 let kaartGlij = 0, spoor = null, vorigeTik = { t: 0, x: 0, y: 0 }, bewaarLater = 0, vulLater = 0, vaart = 0;
-let lagen = [];   // lagen[0] is de laag die we willen zien, de rest ligt eronder tot die dekt
+const lagen = new Set();   // alles wat in de pagina hangt en met de kaart mee moet bewegen
 
-const weg = img => { img.onload = img.onerror = null; img.removeAttribute('src'); img.remove() };   // breekt ook een lopend verzoek af
-function ruim(l) { for (const img of l.tegels.values()) weg(img); l.el.remove() }
+const weg = img => { if (img.tagName) { img.onload = img.onerror = null; img.removeAttribute('src'); img.remove() } };   // breekt ook een lopend verzoek af
+function ruim(l) { clearTimeout(l.later); for (const img of l.tegels.values()) weg(img); l.el.remove(); lagen.delete(l) }
 function plaats(l) {
   const r = res(staat.n), m = T * res(l.n);
   const x = (X0 + l.c0 * m - staat.x) / r + kaart.clientWidth / 2, y = (staat.y - Y0 + l.r0 * m) / r + kaart.clientHeight / 2;
   l.el.style.transform = `translate3d(${x}px,${y}px,0) scale(${2 ** (staat.n - l.n)})`;
 }
 // Vraagt alleen de tegels op die nu in beeld zijn, voor het gekozen jaar en het huidige niveau.
+// De laag in beeld blijft liggen. Een ander jaar of niveau laadt onzichtbaar en vervangt hem pas als het compleet is.
 function vul() {
   const n = niveau(staat.n), d = dienst(staat.jaar), sleutel = d + '/' + n, m = T * res(n);
-  let l = lagen[0];
-  if (l?.sleutel !== sleutel) {
-    if (l) for (const [k, img] of l.tegels) if (!img.af) { weg(img); l.tegels.delete(k) }   // achterhaald: niet meer afwachten
-    l = { sleutel, jaar: staat.jaar, n, c0: Math.floor((staat.x - X0) / m), r0: Math.floor((Y0 - staat.y) / m), tegels: new Map() };
-    l.el = kaart.appendChild(document.createElement('div')); l.el.className = 'laag';
-    lagen.unshift(l);
-    while (lagen.length > 3) ruim(lagen.pop());
-    plaats(l);
+  const past = () => getoond?.sleutel === sleutel ? getoond : wacht?.sleutel === sleutel ? wacht : null;
+  let l = past();
+  if (wacht && wacht !== l) {
+    // Verder uitgezoomd binnen dezelfde kaartlaag: de grovere laag dekt meer scherm, dus die blijft liggen.
+    if (getoond && wacht.d === getoond.d && wacht.d === d && wacht.n < getoond.n && wacht.gelukt) { ruim(getoond); getoond = wacht }
+    else ruim(wacht);   // achterhaald: verzoeken afbreken, nooit meer tonen
+    wacht = null; l = past();
   }
-  const hw = kaart.clientWidth / 2 * res(staat.n), hh = kaart.clientHeight / 2 * res(staat.n);
-  const c1 = Math.floor((staat.x - hw - X0) / m), c2 = Math.floor((staat.x + hw - X0) / m);
-  const r1 = Math.floor((Y0 - staat.y - hh) / m), r2 = Math.floor((Y0 - staat.y + hh) / m);
+  if (!l) {
+    l = wacht = { sleutel, d, jaar: staat.jaar, n, c0: Math.floor((staat.x - X0) / m), r0: Math.floor((Y0 - staat.y) / m), tegels: new Map(), pog: new Map() };
+    l.el = kaart.appendChild(document.createElement('div')); l.el.className = 'laag';
+    if (getoond?.d === d) l.el.classList.add('toon');   // zelfde kaartlaag, ander niveau: mag tegel voor tegel verschijnen
+    lagen.add(l); plaats(l);
+  }
+  const hw = kaart.clientWidth / 2 * res(staat.n), hh = kaart.clientHeight / 2 * res(staat.n), rand = Math.min(m, 200 * res(staat.n));
+  const kol = x => Math.floor((x - X0) / m), rij = y => Math.floor((Y0 - y) / m);
+  l.zicht = [kol(staat.x - hw), kol(staat.x + hw), rij(staat.y + hh), rij(staat.y - hh)];   // wat echt in beeld is
+  // Een rand van 200 px, hooguit één tegel, zodat de kant bij schuiven niet meteen leeg is. Die telt niet mee voor "compleet".
+  const c1 = kol(staat.x - hw - rand), c2 = kol(staat.x + hw + rand), r1 = rij(staat.y + hh + rand), r2 = rij(staat.y - hh - rand);
   for (const [k, img] of l.tegels) {
     const [r, c] = k.split('/');
     if (c < c1 - 1 || c > c2 + 1 || r < r1 - 1 || r > r2 + 1) { weg(img); l.tegels.delete(k) }
   }
   for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) {
-    const k = r + '/' + c;
+    const k = r + '/' + c, keer = l.pog.get(k) || 0;
     if (l.tegels.has(k)) continue;
+    if (keer >= 2) { l.tegels.set(k, { af: true, mis: true }); continue }   // twee keer mislukt: hier ligt niets, niet blijven vragen
+    l.pog.set(k, keer + 1);
     const img = new Image();
-    img.alt = ''; img.draggable = false;
+    img.alt = ''; img.draggable = false; img.decoding = 'sync';
     img.style.left = (c - l.c0) * T + 'px'; img.style.top = (r - l.r0) * T + 'px';
-    img.onload = img.onerror = e => { img.af = true; if (e.type === 'load') img.classList.add('er'); dekt(l) };
+    img.onload = img.onerror = e => { img.af = true; if (e.type === 'load') img.classList.add('er'); else img.mis = true; stand(l) };
     img.src = `${DIENSTEN}${d}/MapServer/tile/${n}/${r}/${c}`;
     l.tegels.set(k, img); l.el.appendChild(img);
   }
-  dekt(l);
+  stand(l);
 }
-// Is de bovenste laag binnen, dan mogen de oudere eronder weg. Zo wordt het scherm nooit leeg.
-function dekt(l) {
-  if (l !== lagen[0]) return;
-  let gelukt = 0;
-  for (const img of l.tegels.values()) { if (!img.af) return; if (img.classList.contains('er')) gelukt++ }
-  if (!gelukt) return;
-  while (lagen.length > 1) ruim(lagen.pop());
-  getoond = l; toon();
+// Telt de tegels in beeld. Is de wachtende laag daar compleet, dan komt hij in één keer in beeld.
+function stand(l) {
+  if (l !== getoond && l !== wacht) return;
+  const [c1, c2, r1, r2] = l.zicht;
+  l.bezig = l.mis = l.gelukt = 0;
+  for (const [k, img] of l.tegels) {
+    const [r, c] = k.split('/');
+    if (c >= c1 && c <= c2 && r >= r1 && r <= r2) !img.af ? l.bezig++ : img.mis ? l.mis++ : l.gelukt++;
+  }
+  if (!l.bezig && l.mis && !l.later) l.later = setTimeout(() => { l.later = 0; if (herkans(l)) vul() }, 4000);   // één herkansing
+  if (l === wacht && !l.bezig && l.gelukt) {
+    const oud = getoond;
+    getoond = l; wacht = null; l.el.classList.add('toon');
+    if (oud) setTimeout(ruim, 100, oud);   // de oude laag ligt eronder en gaat pas weg als de nieuwe getekend is
+  }
+  toon();
 }
+// Mislukte tegels opnieuw laten vragen. Vanzelf hooguit één keer per tegel, na terugkeer van de verbinding opnieuw.
+function herkans(l, alles) {
+  let aantal = 0;
+  if (alles) l.pog.clear();
+  for (const [k, img] of l.tegels) if (img.mis && (l.pog.get(k) || 0) < 2) { l.tegels.delete(k); aantal++ }
+  return aantal;
+}
+function opnieuw() { for (const l of [getoond, wacht]) if (l) herkans(l, true); vul() }
+addEventListener('online', opnieuw);
+addEventListener('offline', toon);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) opnieuw() });
 function teken() {
   staat.n = klem(staat.n, ZMIN, ZMAX);
   staat.x = klem(staat.x, 0, 290000); staat.y = klem(staat.y, 290000, 650000);   // Nederland in RD
   for (const l of lagen) plaats(l);
   // Niet bij elke stap tegels vragen, en tijdens een snelle uitrol helemaal niet.
-  if (!vulLater) vulLater = setTimeout(() => { vulLater = 0; vaart > 1.2 ? teken() : vul() }, 120);
+  if (!vulLater) vulLater = setTimeout(() => { vulLater = 0; vaart > 2 ? teken() : vul() }, 120);
   clearTimeout(bewaarLater); bewaarLater = setTimeout(bewaar, 300);
 }
 
