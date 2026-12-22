@@ -298,8 +298,8 @@ function zetJaar(waarde) {
   etiket(); toon();
   clearTimeout(rust); rust = setTimeout(haal, 150);
 }
-/* ---------- Tijdlijn: overal vastpakken, het lint schuift onder de rode lijn door ---------- */
-let greep = null, bewogen = false, glij = 0;
+/* ---------- Tijdlijn: het lint schuift onder de rode lijn door. Vingers: zie "Invoer" onderaan ---------- */
+let greep = null, bewogen = false, glij = 0;   // greep: de ene vinger die het lint vasthoudt
 function land() {   // rol uit naar het dichtstbijzijnde hele jaar
   const van = plek, naar = Math.round(plek), start = performance.now();
   const stap = nu => {
@@ -309,49 +309,7 @@ function land() {   // rol uit naar het dichtstbijzijnde hele jaar
   };
   glij = requestAnimationFrame(stap);
 }
-function neer(e) {
-  if (e.button || greep) return;
-  // Ligt er al een vinger op de kaart, dan is dit de tweede vinger van een knijpgebaar.
-  if (vingers.size) return kaartNeer(e, e.currentTarget);
-  bewogen = false;
-  $('bron').open = false;
-  cancelAnimationFrame(glij);
-  vang(e.currentTarget, e.pointerId);
-  greep = { id: e.pointerId, x: e.clientX, plek, vorigeX: e.clientX, t: e.timeStamp, v: 0, nuX: e.clientX, nuY: e.clientY };
-}
-function schuif(e) {
-  if (vingers.has(e.pointerId)) return kaartBeweeg(e);
-  if (greep?.id !== e.pointerId) return;
-  greep.nuX = e.clientX; greep.nuY = e.clientY;
-  if (!bewogen) {
-    if (Math.abs(e.clientX - greep.x) < 6) return;
-    bewogen = true;
-  }
-  const dt = e.timeStamp - greep.t;
-  if (dt > 0) { greep.v = .7 * (e.clientX - greep.vorigeX) / dt + .3 * greep.v; greep.vorigeX = e.clientX; greep.t = e.timeStamp }
-  zetJaar(greep.plek - (e.clientX - greep.x) / PX);
-}
-function los(e) {
-  if (vingers.has(e.pointerId)) return kaartLos(e);
-  if (greep?.id !== e.pointerId) return;
-  let v = e.type === 'pointerup' && e.timeStamp - greep.t < 90 ? greep.v : 0, vorig = performance.now();
-  greep = null;
-  if (!bewogen) return land();
-  const stap = nu => {
-    const dt = nu - vorig; vorig = nu;
-    v *= Math.exp(-dt / 260);
-    if (Math.abs(v) < .04) return land();
-    zetJaar(plek - v * dt / PX);
-    if (plek === EERSTE || plek === LAATSTE) return land();
-    glij = requestAnimationFrame(stap);
-  };
-  glij = requestAnimationFrame(stap);
-}
 for (const deel of [band, lip]) {
-  deel.addEventListener('pointerdown', neer);
-  deel.addEventListener('pointermove', schuif);
-  deel.addEventListener('pointerup', los);
-  deel.addEventListener('pointercancel', los);
   deel.addEventListener('wheel', e => {
     e.preventDefault(); cancelAnimationFrame(glij);
     zetJaar(plek + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / 40);
@@ -376,9 +334,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) bewaa
 addEventListener('pagehide', bewaar);
 
 /* ---------- Kaart: tegels ---------- */
-const kaart = $('kaart'), vingers = new Map();
-const vang = (deel, id) => { try { deel.setPointerCapture(id) } catch {} };
-let kaartGlij = 0, spoor = null, vorigeTik = { t: 0, x: 0, y: 0 }, bewaarLater = 0, vulLater = 0, vaart = 0;
+const kaart = $('kaart');
+let kaartGlij = 0, bewaarLater = 0, vulLater = 0, vaart = 0;
 const lagen = new Set();   // alles wat in de pagina hangt en met de kaart mee moet bewegen
 
 const weg = img => { if (img.tagName) { img.onload = img.onerror = null; img.removeAttribute('src'); img.remove() } };   // breekt ook een lopend verzoek af
@@ -401,7 +358,7 @@ function vul() {
     wacht = null; l = past();
   }
   if (!l) {
-    l = wacht = { sleutel, d, jaar: staat.jaar, n, c0: Math.floor((staat.x - X0) / m), r0: Math.floor((Y0 - staat.y) / m), tegels: new Map(), pog: new Map() };
+    l = wacht = { sleutel, d, jaar: staat.jaar, n, c0: Math.floor((staat.x - X0) / m), r0: Math.floor((Y0 - staat.y) / m), tegels: new Map(), pog: new Map() };   // pog: mislukte pogingen per tegel
     l.el = kaart.appendChild(document.createElement('div')); l.el.className = 'laag';
     if (getoond?.d === d) l.el.classList.add('toon');   // zelfde kaartlaag, ander niveau: mag tegel voor tegel verschijnen
     lagen.add(l); plaats(l);
@@ -416,14 +373,18 @@ function vul() {
     if (c < c1 - 1 || c > c2 + 1 || r < r1 - 1 || r > r2 + 1) { weg(img); l.tegels.delete(k) }
   }
   for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) {
-    const k = r + '/' + c, keer = l.pog.get(k) || 0;
+    const k = r + '/' + c;
     if (l.tegels.has(k)) continue;
-    if (keer >= 2) { l.tegels.set(k, { af: true, mis: true }); continue }   // twee keer mislukt: hier ligt niets, niet blijven vragen
-    l.pog.set(k, keer + 1);
+    if (l.pog.get(k) >= 2) { l.tegels.set(k, { af: true, mis: true }); continue }   // twee keer achter elkaar mislukt: niet blijven vragen
     const img = new Image();
     img.alt = ''; img.draggable = false; img.decoding = 'sync';
     img.style.left = (c - l.c0) * T + 'px'; img.style.top = (r - l.r0) * T + 'px';
-    img.onload = img.onerror = e => { img.af = true; if (e.type === 'load') img.classList.add('er'); else img.mis = true; stand(l) };
+    img.onload = img.onerror = e => {
+      img.af = true;
+      if (e.type === 'load') { img.classList.add('er'); l.pog.delete(k) }          // gelukt: de teller begint opnieuw
+      else { img.mis = true; l.pog.set(k, (l.pog.get(k) || 0) + 1) }
+      stand(l);
+    };
     img.src = `${DIENSTEN}${d}/MapServer/tile/${n}/${r}/${c}`;
     l.tegels.set(k, img); l.el.appendChild(img);
   }
@@ -466,7 +427,7 @@ function teken() {
   clearTimeout(bewaarLater); bewaarLater = setTimeout(bewaar, 300);
 }
 
-/* ---------- Kaart: slepen, knijpen, dubbeltik, muiswiel ---------- */
+/* ---------- Kaart: schuiven en zoomen ---------- */
 function schuifKaart(dx, dy) { staat.x -= dx * res(staat.n); staat.y += dy * res(staat.n) }
 function zoom(factor, x, y) {   // het punt onder (x, y) blijft liggen
   const oud = staat.n, nieuw = klem(oud + Math.log2(factor), ZMIN, ZMAX), dr = res(oud) - res(nieuw);
@@ -474,27 +435,63 @@ function zoom(factor, x, y) {   // het punt onder (x, y) blijft liggen
   staat.y -= (y - kaart.clientHeight / 2) * dr;
   staat.n = nieuw;
 }
+kaart.addEventListener('wheel', e => {
+  e.preventDefault(); cancelAnimationFrame(kaartGlij); vaart = 0;
+  zoom(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002)), e.clientX, e.clientY); teken();
+}, { passive: false });
+
+/* ---------- Invoer: één regelaar voor alle vingers ---------- */
+// Elke aanraking staat één keer in deze lijst, met de rol die ze kreeg toen ze neerkwam: 'kaart' of 'lint'.
+// Er is één bron, de pointer-gebeurtenissen op het venster, en één uitgang, laat(). Die mag vaker voor dezelfde vinger
+// worden aangeroepen. Een nieuwe eerste vinger ruimt alles op wat is blijven hangen, ook als het loslaten nooit is gemeld.
+const vingers = new Map();
+let spoor = null, vorigeTik = { t: 0, x: 0, y: 0 };   // spoor: de ene vinger op de kaart, voor tik en uitrol
+const vang = (deel, id) => { try { deel.setPointerCapture(id) } catch {} };
+const opKaart = () => [...vingers.values()].filter(v => v.rol === 'kaart');
 function gebaar() {
-  const [a, b = a] = vingers.values();
+  const [a, b = a] = opKaart();
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
 }
-function kaartNeer(e, deel) {
-  if (e.button) return;
+function neer(e) {
+  if (e.isPrimary) laatAlles();   // een eerste vinger: wat er nog lag, ligt er niet meer
+  if (e.button || vingers.has(e.pointerId)) return;
+  const opLint = e.target.closest?.('#band, #lip');
+  if (!opLint && !e.target.closest?.('#kaart')) return;   // bronnen en melding regelen zichzelf
   $('bron').open = false;
-  cancelAnimationFrame(kaartGlij); vaart = 0;
-  vang(deel, e.pointerId);
-  vingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  spoor = vingers.size === 1 ? { x0: e.clientX, y0: e.clientY, t0: e.timeStamp, t: e.timeStamp, vx: 0, vy: 0, ver: 0 } : null;
+  let rol = 'kaart';
+  if (opLint) {
+    if (greep) return;                           // het lint heeft al een vinger
+    if (!opKaart().length) rol = 'lint';         // anders is dit de tweede vinger van een knijpgebaar op de kaart
+  } else if (greep && !bewogen) {                // een vinger die nog stil op het lint ligt, knijpt mee
+    vingers.get(greep.id).rol = 'kaart'; greep = null; land();
+  }
+  vang(e.target, e.pointerId);
+  vingers.set(e.pointerId, { x: e.clientX, y: e.clientY, rol });
+  if (rol === 'lint') {
+    bewogen = false; cancelAnimationFrame(glij);
+    greep = { id: e.pointerId, x: e.clientX, plek, vorigeX: e.clientX, t: e.timeStamp, v: 0 };
+  } else {
+    cancelAnimationFrame(kaartGlij); vaart = 0;
+    spoor = opKaart().length === 1 ? { x0: e.clientX, y0: e.clientY, t0: e.timeStamp, t: e.timeStamp, vx: 0, vy: 0, ver: 0 } : null;
+  }
 }
-kaart.addEventListener('pointerdown', e => {
-  // Omgekeerde volgorde: een vinger die nog stil op de tijdlijn ligt, knijpt mee. Een vinger die al schuift, schuift door.
-  if (greep && !bewogen && !e.button) { vingers.set(greep.id, { x: greep.nuX, y: greep.nuY }); greep = null }
-  kaartNeer(e, kaart);
-});
-function kaartBeweeg(e) {
-  if (!vingers.has(e.pointerId)) return;
+function beweeg(e) {
+  const v = vingers.get(e.pointerId);
+  if (!v) return;
+  if (e.pointerType === 'mouse' && !e.buttons) return laat(e.pointerId);   // de knop is elders losgelaten
+  if (v.rol === 'lint') {
+    v.x = e.clientX; v.y = e.clientY;
+    if (!bewogen) {
+      if (Math.abs(e.clientX - greep.x) < 6) return;
+      bewogen = true;
+    }
+    const dt = e.timeStamp - greep.t;
+    if (dt > 0) { greep.v = .7 * (e.clientX - greep.vorigeX) / dt + .3 * greep.v; greep.vorigeX = e.clientX; greep.t = e.timeStamp }
+    return zetJaar(greep.plek - (e.clientX - greep.x) / PX);
+  }
+  // Kaart. Elke stap telt alleen het verschil met de vorige, dus een vinger erbij of eraf geeft geen sprong.
   const voor = gebaar();
-  vingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  v.x = e.clientX; v.y = e.clientY;
   const na = gebaar();
   if (voor.d && na.d) zoom(na.d / voor.d, na.x, na.y);
   schuifKaart(na.x - voor.x, na.y - voor.y);
@@ -505,11 +502,30 @@ function kaartBeweeg(e) {
     spoor.ver = Math.max(spoor.ver, Math.hypot(e.clientX - spoor.x0, e.clientY - spoor.y0));
   }
 }
-kaart.addEventListener('pointermove', kaartBeweeg);
-function kaartLos(e) {
-  if (!vingers.delete(e.pointerId) || vingers.size || !spoor) return;
+// Het einde van een aanraking. Met een pointerup-gebeurtenis is het een gewoon loslaten, met tik of uitrol.
+// Zonder is het afbreken: de vinger verdwijnt uit de lijst en er rolt niets uit.
+function laat(id, e) {
+  const v = vingers.get(id);
+  if (!v) return;   // al opgeruimd
+  vingers.delete(id);
+  if (v.rol === 'lint') {
+    const g = greep; greep = null;
+    let snel = e && g && bewogen && e.timeStamp - g.t < 90 ? g.v : 0, vorig = performance.now();
+    if (!snel) return land();   // nooit tussen twee jaren blijven hangen
+    const stap = nu => {
+      const dt = nu - vorig; vorig = nu;
+      snel *= Math.exp(-dt / 260);
+      if (Math.abs(snel) < .04) return land();
+      zetJaar(plek - snel * dt / PX);
+      if (plek === EERSTE || plek === LAATSTE) return land();
+      glij = requestAnimationFrame(stap);
+    };
+    glij = requestAnimationFrame(stap);
+    return;
+  }
+  if (opKaart().length) return;   // van knijpen terug naar één vinger: die schuift gewoon verder
   const s = spoor; spoor = null;
-  if (e.type !== 'pointerup') return;
+  if (!s || !e) return;
   if (s.ver < 8 && e.timeStamp - s.t0 < 300) {   // tik. Twee keer kort na elkaar zoomt in.
     const dubbel = e.timeStamp - vorigeTik.t < 320 && Math.hypot(e.clientX - vorigeTik.x, e.clientY - vorigeTik.y) < 32;
     vorigeTik = { t: dubbel ? 0 : e.timeStamp, x: e.clientX, y: e.clientY };
@@ -535,12 +551,25 @@ function kaartLos(e) {
   };
   kaartGlij = requestAnimationFrame(stap);
 }
-kaart.addEventListener('pointerup', kaartLos);
-kaart.addEventListener('pointercancel', kaartLos);
-kaart.addEventListener('wheel', e => {
-  e.preventDefault(); cancelAnimationFrame(kaartGlij); vaart = 0;
-  zoom(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002)), e.clientX, e.clientY); teken();
-}, { passive: false });
+function laatAlles() {
+  if (vingers.size) vorigeTik.t = 0;   // een halve dubbeltik van voor de storing telt niet meer
+  for (const id of [...vingers.keys()]) laat(id);
+}
+// De pagina verliest de aandacht: alles loslaten, niets laten doorrollen, het jaar op een heel jaar.
+function onderbreek() {
+  laatAlles();
+  cancelAnimationFrame(kaartGlij); vaart = 0;
+  cancelAnimationFrame(glij); if (plek !== Math.round(plek)) zetJaar(Math.round(plek));
+  spoor = null; vorigeTik.t = 0;
+}
+addEventListener('pointerdown', neer, true);
+addEventListener('pointermove', beweeg, true);
+addEventListener('pointerup', e => laat(e.pointerId, e), true);
+addEventListener('pointercancel', e => laat(e.pointerId), true);
+addEventListener('lostpointercapture', e => laat(e.pointerId), true);   // na een gewoon loslaten is de vinger al weg
+addEventListener('blur', onderbreek);
+addEventListener('pagehide', onderbreek);
+document.addEventListener('visibilitychange', () => { if (document.hidden) onderbreek() });
 document.addEventListener('gesturestart', e => e.preventDefault());   // Safari: de pagina zelf zoomt niet mee
 addEventListener('resize', () => { teken(); etiket() });
 
