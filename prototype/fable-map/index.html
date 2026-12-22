@@ -6,7 +6,8 @@ Vraag: werkt een tijdlijn die altijd in beeld blijft, met alleen een rode lijn, 
 linksboven niets dan de kaartserie met haar eigen jaar, op een telefoon in Safari?
 
 Draaien: open dit bestand in een browser. Geen build, geen server.
-Met ?update=1 achter het adres verschijnt de melding "Nieuwe versie beschikbaar".
+Met ?update=1 achter het adres verschijnt de melding "Nieuwe versie beschikbaar". Beide knoppen
+halen alleen de melding en ?update=1 weg. Er wordt niets herladen en er is geen service worker.
 De twee kaartbeelden staan ernaast: area-1850.webp en area-1900.webp.
 Beide dekken dezelfde RD-rechthoek, 111700,475400 tot 131700,499400 (20 bij 24 km).
 Zoomen wisselt hier niet van kaartserie en de rest van Nederland ontbreekt. Dat hoort bij de echte app.
@@ -50,14 +51,18 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
   position: fixed; top: calc(6px + var(--boven)); left: calc(8px + var(--links)); right: calc(8px + var(--rechts));
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; pointer-events: none;
 }
-#welke, #bron summary { height: 20px; padding: 0 7px; border-radius: 4px; font-size: 11px; line-height: 20px; white-space: nowrap }
-#welke { justify-self: start; max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; background: var(--inkt); color: var(--munt); font-variant-numeric: tabular-nums }
-#welke b { margin-right: 6px; font-weight: 600; color: var(--krijt) }
+#welke, #bron summary { white-space: nowrap }
+#welke {
+  justify-self: start; max-width: 100%; height: 30px; margin: 0; padding: 0 9px; border-radius: 5px;
+  overflow: hidden; text-overflow: ellipsis; background: var(--inkt); color: var(--munt);
+  font-size: 15px; line-height: 30px; font-variant-numeric: tabular-nums;
+}
+#welke b { margin-right: 7px; font-weight: 600; color: var(--krijt) }
 
 #bron { position: relative; pointer-events: auto }
 #bron summary {
-  position: relative; display: block; width: fit-content; margin-left: auto;
-  background: #f8fffdd9; cursor: pointer; list-style: none;
+  position: relative; display: block; width: fit-content; margin-left: auto; height: 20px; padding: 0 6px;
+  border-radius: 4px; background: #f8fffdd9; font-size: 10px; line-height: 20px; cursor: pointer; list-style: none;
 }
 #bron summary::-webkit-details-marker { display: none }
 #bron summary::before { content: ''; position: absolute; inset: -8px -8px -16px -10px }   /* raakvlak van 44 px */
@@ -71,15 +76,19 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
 #bron p:last-child { margin: 0; opacity: .75 }
 #bron a { color: inherit; text-underline-offset: 2px; display: inline-block; padding: 3px 0 }
 
+/* Melding: een platte regel die bij het kaartlabel hoort, van rand tot rand, zonder zwevende kaart. */
 #nieuw {
-  grid-column: 1 / -1; justify-self: center; display: flex; align-items: center; gap: 4px; max-width: 100%;
-  padding: 4px 4px 4px 10px; border-radius: 6px; background: var(--krijt); box-shadow: 0 4px 16px #04222247;
-  font: 600 12px/16px system-ui, sans-serif; pointer-events: auto;
+  grid-column: 1 / -1; display: flex; align-items: center; height: 40px; padding-left: 9px; border-radius: 5px;
+  background: var(--inkt); color: var(--krijt); font-size: 13px; line-height: 40px; white-space: nowrap; pointer-events: auto;
 }
-#nieuw span { margin-right: 4px }
-#nieuw button { position: relative; height: 32px; padding: 0 12px; border-radius: 4px; background: none; font-weight: 600; white-space: nowrap }
-#nieuw button::before { content: ''; position: absolute; inset: -6px 0 }
-#nieuw #bijwerken { background: var(--inkt); color: var(--krijt) }
+#nieuw span { flex: 1 }
+#nieuw button { position: relative; flex: none; font-weight: 600; background: none }
+#nieuw button::before { content: ''; position: absolute; inset: -8px 0 }   /* raakvlak van 44 px of meer */
+#bijwerken { height: 28px; padding: 0 10px; border-radius: 3px; line-height: 28px }
+#nieuw #bijwerken { background: var(--krijt); color: var(--inkt) }
+#later { height: 40px; padding: 0 11px; color: var(--munt) }
+#later::before { inset: -2px 0 !important }
+@media (max-width: 349px) { #nieuw { font-size: 12px } }
 
 /* Tijdlijn, altijd in beeld. De rode lijn en het jaar erboven blijven staan, het lint schuift eronderdoor. */
 #tijd {
@@ -130,7 +139,7 @@ button { font: inherit; color: inherit; margin: 0; border: 0; cursor: pointer; t
 <div id="kaart">
   <div id="vellen">
     <img data-kaart="1850" alt="" draggable="false">
-    <img data-kaart="1900" class="zichtbaar" src="area-1900.webp" alt="" draggable="false">
+    <img data-kaart="1900" alt="" draggable="false">
   </div>
 </div>
 
@@ -190,9 +199,17 @@ for (let j = EERSTE; j <= LAATSTE; j++) {
   etiketten.push({ j, s, aan: true });
 }
 
-const beeld = {}, klaar = { 1900: true };   // 1900 is de eerste kaart en staat al in de pagina
+// De pagina begint zonder beeld. Alleen het vel bij het bewaarde jaar wordt meteen opgehaald.
+const beeld = {}, klaar = {};
 for (const img of document.querySelectorAll('#vellen img')) beeld[img.dataset.kaart] = img;
-let zichtbaar = 1900, plek = staat.jaar, rust = 0;
+let zichtbaar = dichtstbij(staat.jaar), plek = staat.jaar, rust = 0;
+function laad(k) {
+  const img = beeld[k];
+  if (img.getAttribute('src')) return;
+  img.src = KAARTEN[k];
+  img.decode().catch(() => {}).then(() => { klaar[k] = img.naturalWidth > 0; toon() });
+}
+laad(zichtbaar);
 
 // Het jaar onderaan volgt de vinger. Linksboven staat alleen welke kaart er werkelijk ligt.
 function toon() {
@@ -206,13 +223,7 @@ function toon() {
   band.setAttribute('aria-valuetext', `${staat.jaar}, kaart: ${serie.naam} ${serie.editie}`);
 }
 // Een ontbrekend beeld halen we pas op als de vinger stilhoudt of loslaat.
-function haal() {
-  const gekozen = dichtstbij(staat.jaar), img = beeld[gekozen];
-  bewaar();
-  if (img.getAttribute('src')) return;
-  img.src = KAARTEN[gekozen];
-  img.decode().catch(() => {}).then(() => { klaar[gekozen] = img.naturalWidth > 0; toon() });
-}
+function haal() { bewaar(); laad(dichtstbij(staat.jaar)) }
 // Een jaartal staat er helemaal of niet: niet half over de rand en niet onder de rode lijn.
 function etiket() {
   const half = band.clientWidth / 2 - 8;
@@ -288,12 +299,17 @@ band.addEventListener('keydown', e => {
 });
 /* ---------- Melding voor een nieuwe versie. Alleen een voorbeeld, te zien met ?update=1 ---------- */
 if (new URLSearchParams(location.search).get('update') === '1') $('nieuw').hidden = false;
-$('later').addEventListener('click', () => { $('nieuw').hidden = true });
-$('bijwerken').addEventListener('click', () => {   // doet alsof: zelfde kaart, zelfde jaar, gewone adres
-  bewaar();
-  const adres = new URL(location.href); adres.searchParams.delete('update');
-  location.replace(adres);
-});
+// Alleen een voorbeeld: beide knoppen halen de melding en ?update=1 weg, zonder te herladen.
+function meldingWeg() {
+  $('nieuw').hidden = true; bewaar();
+  try { const adres = new URL(location.href); adres.searchParams.delete('update'); history.replaceState(history.state, '', adres) } catch {}
+}
+$('bijwerken').addEventListener('click', meldingWeg);
+$('later').addEventListener('click', meldingWeg);
+
+// iOS kan de pagina weggooien zodra je weggaat. Bewaar daarom op dat moment, ook midden in een uitrol.
+document.addEventListener('visibilitychange', () => { if (document.hidden) bewaar() });
+addEventListener('pagehide', bewaar);
 
 /* ---------- Kaart: slepen, knijpen, dubbeltik, muiswiel ---------- */
 const kaart = $('kaart'), vellen = $('vellen'), vingers = new Map();
