@@ -163,7 +163,9 @@ def index(path):
         for member in z.infolist():
             with z.open(member) as f:
                 sha = digest(f)
-            if member.filename.lower().endswith(('.tif', '.tiff')):
+            # Product information can include a TIFF legend shared by several releases.
+            name = member.filename.lower()
+            if name.endswith(('.tif', '.tiff')) and '_produktinformatie/' not in name:
                 sheets.append(dict(member=member.filename, sha256=sha, size=member.file_size,
                                    offset=member.header_offset))
     require(sheets, 'No GeoTIFFs in package')

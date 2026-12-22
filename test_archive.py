@@ -35,6 +35,7 @@ class Transfer(unittest.TestCase):
         self.storage = Storage()
         self.stage = self.folder / 'TOP25 2023.zip'
         with zipfile.ZipFile(self.stage, 'w') as z:
+            z.writestr('TOP100raster_Produktinformatie/Legenda/Legenda 100d.tif', b'legend')
             z.writestr('folder/sheet-2021.tif', b'unchanged image')
         self.data = self.stage.read_bytes()
         self.stage.unlink()
@@ -71,7 +72,8 @@ class Transfer(unittest.TestCase):
         self.request.assert_called_once()
         self.assertEqual(archive.state['read'], len(self.data) + 50)
         package, = archive.state['packages']
-        self.assertEqual(package['sheets'][0]['member'], 'folder/sheet-2021.tif')
+        sheet, = package['sheets']
+        self.assertEqual(sheet['member'], 'folder/sheet-2021.tif')
         restored = b''.join(self.storage.files[a.PREFIX + h] for h in package['parts'])
         self.assertEqual(self.data, restored)
         with patch.object(a.Archive, 'stage', side_effect=AssertionError):
