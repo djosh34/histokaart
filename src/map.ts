@@ -73,6 +73,8 @@ export function mountMap(
   /** The map to show, and since when that is the choice. */
   let goal: Layer | undefined
   let goalSince = 0
+  /** What the last request was for. */
+  let fetched: Layer | undefined
   let waitingSince = 0
   /** Tiles that were missing or still appearing in the last frame, and since when they are there. */
   let late = new Map<string, number | undefined>()
@@ -158,6 +160,7 @@ export function mountMap(
     const { year, zoom } = state
     const wanted = levels()
     const level = wanted.at(-1)!
+    fetched = { year, level }
     const out = Array.from({ length: Math.min(OUT, level) }, (_, i) =>
       cells(year, zoom - i - 1, level - i - 1),
     )
@@ -236,11 +239,12 @@ export function mountMap(
     if (!isWaiting || isLost) waitingSince = 0
     else waitingSince ||= now
     const isLong = isWaiting && now - Math.max(waitingSince, goalSince) >= PATIENCE
-    if (isWaiting && !isLost) timer = window.setTimeout(redraw, isLong ? PATIENCE : REST)
+    if ((isWaiting && !isLost) || now - goalSince < REST)
+      timer = window.setTimeout(redraw, isLong ? PATIENCE : REST)
     const hasFailed = list.some(layer => statesOf(layer).has('failed'))
     name(hasFailed ? 'failed' : isLong ? 'loading' : undefined)
     // What arrived or failed can call for images or coarser levels that were unknown at the last request.
-    if ((isLoading || isLost) && now - goalSince >= REST) fetchSoon()
+    if ((isLoading || isLost || !isSame(wanted, fetched)) && now - goalSince >= REST) fetchSoon()
   }
 
   /** Brings a map on screen, with a fade when `since` says when it starts. */

@@ -264,7 +264,7 @@ test.describe('images', () => {
     for (let round = 0; round < 2; round++) {
       await app.flick([350, 300], [60, 500])
       await app.pinch(200, 60)
-      await app.page.waitForTimeout(300)
+      await app.page.waitForTimeout(1200)
       await app.pinch(200, 60)
       await app.flick([200, 200], [200, 600])
       await app.chooseYear(1940)
@@ -272,9 +272,12 @@ test.describe('images', () => {
       await app.chooseYear(1970)
       await app.pinch(60, 200)
       await app.pinch(60, 200)
-      await app.page.waitForTimeout(500)
+      await app.page.waitForTimeout(1500)
+      await app.pinch(200, 60)
+      await app.page.waitForTimeout(1500)
       await app.chooseYear(1900)
-      await app.page.waitForTimeout(700)
+      await app.page.waitForTimeout(1500)
+      await app.pinch(60, 200)
     }
     await app.shows(1900, 9)
     const frames = await app.page.evaluate(() => (window as unknown as { frames: string[] }).frames)
