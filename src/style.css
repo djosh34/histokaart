@@ -1,0 +1,330 @@
+:root {
+  --ink: #072f34;
+  --red: #ff4336;
+  --mint: #a9cdc2;
+  --chalk: #f8fffd;
+  --above: env(safe-area-inset-top, 0px);
+  --below: env(safe-area-inset-bottom, 0px);
+  --left: env(safe-area-inset-left, 0px);
+  --right: env(safe-area-inset-right, 0px);
+  --year: 8px; /* YEAR_WIDTH in timeline.ts */
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #cfd4c6;
+}
+body {
+  font:
+    13px / 1.35 system-ui,
+    sans-serif;
+  color: var(--ink);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+button {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+}
+#map {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+#map:active {
+  cursor: grabbing;
+}
+
+/* Top edge: the map on show at the left, credits at the right, the update notice below them. */
+#top {
+  position: fixed;
+  top: calc(6px + var(--above));
+  left: calc(8px + var(--left));
+  right: calc(8px + var(--right));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px 8px;
+  pointer-events: none;
+}
+#label {
+  justify-self: start;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: var(--ink);
+  color: var(--chalk);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+#note {
+  display: block;
+  padding-bottom: 1px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--mint);
+}
+#note:empty {
+  display: none;
+}
+
+#credits {
+  pointer-events: auto;
+}
+#credits summary {
+  position: relative;
+  display: block;
+  width: fit-content;
+  margin-left: auto;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #f8fffdd9;
+  font-size: 10px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+  list-style: none;
+}
+#credits summary::-webkit-details-marker {
+  display: none;
+}
+/* Touch area of 44 px. */
+#credits summary::before {
+  content: "";
+  position: absolute;
+  inset: -8px -8px -16px -10px;
+}
+#credits[open] summary {
+  background: var(--chalk);
+}
+#credits div {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px); /* below the map label, however tall that is */
+  width: min(270px, 100vw - 16px - var(--left) - var(--right));
+  max-height: calc(100dvh - 190px - var(--above) - var(--below)); /* ends above the timeline */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 9px 11px 10px;
+  border-radius: 6px;
+  background: var(--chalk);
+  box-shadow: 0 6px 22px #04222259;
+  font-size: 12px;
+  line-height: 17px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#credits p {
+  margin: 0 0 6px;
+}
+#credits p:last-child {
+  margin: 0;
+}
+#credits a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
+
+#update {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding-left: 9px;
+  border-radius: 5px;
+  background: var(--ink);
+  color: var(--chalk);
+  pointer-events: auto;
+}
+#update[hidden] {
+  display: none;
+}
+#update span {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px 4px 0;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+#update button {
+  position: relative;
+  flex: none;
+  font-weight: 600;
+  white-space: nowrap;
+  background: none;
+}
+#update button::before {
+  content: "";
+  position: absolute;
+  inset: -6px 0 -10px;
+}
+#update #update-now {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 3px;
+  line-height: 28px;
+  background: var(--chalk);
+  color: var(--ink);
+}
+#update #update-later {
+  height: 40px;
+  min-width: 48px;
+  padding: 0 11px;
+  color: var(--mint);
+}
+#update #update-later::before {
+  inset: 0 0 -4px;
+}
+/* The notice makes room while the credits are open. */
+#credits[open] ~ #update {
+  display: none;
+}
+
+/* Timeline. The red line and the year above it stay put, the tape slides underneath. */
+#time {
+  position: fixed;
+  left: 50%;
+  bottom: calc(8px + var(--below));
+  height: 84px;
+  width: min(100% - 16px - 2 * max(var(--left), var(--right)), 560px);
+  transform: translateX(-50%);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+#tab {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 78px;
+  height: 32px;
+  margin-left: -39px;
+  border-radius: 12px 12px 0 0;
+  background: var(--ink);
+  color: var(--chalk);
+  text-align: center;
+  font:
+    700 22px / 32px ui-rounded,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.3px;
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+#band {
+  position: absolute;
+  inset: 32px 0 0;
+  border-radius: 15px;
+  background: var(--ink);
+  box-shadow: 0 6px 22px #04222259;
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+/* The touch area runs on to the edge of the screen and a little above the band. */
+#band::before {
+  content: "";
+  position: absolute;
+  inset: -12px 0 calc(-8px - var(--below));
+}
+#window {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+#window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--ink), #072f3400 10px, #072f3400 calc(100% - 10px), var(--ink));
+}
+#tape {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  height: 100%;
+  width: calc(211 * var(--year) + 1px);
+  will-change: transform;
+  background:
+    linear-gradient(90deg, var(--mint) 1px, #0000 1px) calc(5 * var(--year)) 0 / calc(10 * var(--year)) 20px
+    repeat-x,
+    linear-gradient(90deg, var(--mint) 1px, #0000 1px) 0 0 / calc(5 * var(--year)) 13px repeat-x,
+    linear-gradient(90deg, #a9cdc28c 1px, #0000 1px) 0 0 / var(--year) 7px repeat-x;
+}
+#tape span {
+  position: absolute;
+  top: 28px;
+  transform: translateX(-50%);
+  font:
+    600 12px / 14px ui-rounded,
+    system-ui,
+    sans-serif;
+  color: var(--mint);
+}
+#tape span.hidden {
+  visibility: hidden;
+}
+#needle {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--red);
+  pointer-events: none;
+}
+
+:is(#band, #credits summary, #update button):focus-visible {
+  outline: 3px solid var(--red);
+  outline-offset: 2px;
+}
+/* The longest usual name fits on one line. */
+@media (max-width: 349px) {
+  #label {
+    font-size: 13px;
+  }
+}
+/* A phone on its side. */
+@media (max-height: 430px) {
+  #time {
+    width: min(100% - 16px - 2 * max(var(--left), var(--right)), 440px);
+    bottom: calc(4px + var(--below));
+  }
+  #top {
+    top: calc(4px + var(--above));
+  }
+  #credits div {
+    width: min(540px, 100vw - 16px - var(--left) - var(--right));
+  }
+  #update {
+    justify-self: start;
+    max-width: 100%;
+  }
+}

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Builds the app with the read-only key and puts it at /kaart/ on the hostplan site: deploy/hostplan <hostplan folder>.
+# Nothing is copied when a step before that fails, so the version that is there keeps working.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+site=$(realpath "$1")
+
+# Hostplan commits everything on every rebuild. The key must stay out of that.
+for folder in public/kaart static/kaart; do
+  if ! git -C "$site" check-ignore -q "$folder/index.html"; then
+    echo "Add $folder/ to $site/.gitignore first" >&2
+    exit 1
+  fi
+done
+
+work=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/histokaart.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+sudo systemd-creds decrypt --name=histokaart-read /etc/credstore.encrypted/histokaart-read - |
+  node deploy/access.ts "$work/access.json"
+npm ci --silent
+HISTOKAART_ACCESS="$work/access.json" npx vite build --outDir "$work/app" --logLevel warn
+
+# Caddy serves static/. A hostplan rebuild replaces that with public/, so the app goes in both.
+for folder in "$site/public/kaart" "$site/static/kaart"; do
+  mkdir -p "$folder"
+  # The service worker comes last. It asks for the other files as soon as a phone sees it.
+  rsync -r --chmod=D755,F644 --exclude=sw.js "$work/app/" "$folder/"
+  rsync -r --chmod=D755,F644 --delete-after "$work/app/" "$folder/"
+done
+echo "Installed $(git describe --always --dirty) at /kaart/"
