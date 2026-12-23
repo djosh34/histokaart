@@ -151,9 +151,18 @@ class Copy(unittest.TestCase):
             self.run_copy()
 
     def test_check_finds_a_skipped_map(self):
+        tile = self.esri.tile
+        with patch.object(t, 'SHARED_LEVELS', 0):
+            self.run_copy()
+            with patch.object(self.esri, 'tile', lambda s, *p: b'\xff\xd8map' if s == 3 else tile(s, *p)), \
+                    self.assertRaisesRegex(t.Stop, 'Skipped maps'):
+                t.check(self.esri, self.bucket, self.progress, samples=50)
+        self.assertNotIn('tiles/v1/manifest.json', self.bucket.files)
+
+    def test_check_finds_a_changed_image(self):
         self.run_copy()
         with patch.object(self.esri, 'tile', lambda *p: b'\xff\xd8map'), \
-                self.assertRaisesRegex(t.Stop, 'Skipped maps|differs'):
+                self.assertRaisesRegex(t.Stop, 'differs'):
             t.check(self.esri, self.bucket, self.progress, samples=50)
 
 

@@ -1,6 +1,7 @@
 """Copy every Topotijdreis map tile, all years and zoom levels, into the private B2 archive."""
 
 import argparse
+from array import array
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import fcntl
@@ -218,7 +219,7 @@ class Progress:
                         ' PRIMARY KEY (z, row, col))')
 
     def add(self, z, row, col, codes, images, info):
-        table = zlib.compress(struct.pack(f'<{len(codes)}H', *codes))
+        table = zlib.compress(array('H', codes).tobytes())
         with self.lock, self.db:
             self.db.execute('INSERT INTO packs VALUES (?,?,?,?,?,?,?)',
                             (z, row, col, table, images, *info))
@@ -227,8 +228,7 @@ class Progress:
         with self.lock:
             rows = self.db.execute('SELECT row, col, codes FROM packs WHERE z=?', (z,)).fetchall()
         for row, col, table in rows:
-            table = zlib.decompress(table)
-            yield row, col, struct.unpack(f'<{len(table) // 2}H', table)
+            yield row, col, array('H', zlib.decompress(table))
 
     def done(self, z):
         with self.lock:
