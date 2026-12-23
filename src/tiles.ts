@@ -33,6 +33,8 @@ const REST = 10_000
  * together is faster. Smaller requests show something sooner, larger ones get more to the phone.
  */
 const TOGETHER = { now: { gap: 100_000, size: 250_000 }, later: { gap: 300_000, size: 600_000 } }
+/** After a request that took longer than `slow`, the next ones are half as large. After a quick one they grow again. */
+const PACE = { quick: 300, slow: 700, least: 1 / 8 }
 /** Decoded images take 256 kB each. A phone screen with its edge needs about 40. */
 const KEEP_IMAGES = 300
 /** Tables take about 40 kB each. */
@@ -53,6 +55,8 @@ export class Tiles {
   private calmAt = 0
   private running = new Set<Run>()
   private timer = 0
+  /** The part of the normal size that requests have on this connection. */
+  private pace = 1
   private changed: () => void
 
   constructor(archive: Archive, changed: () => void) {
@@ -266,7 +270,7 @@ export class Tiles {
     if (pictures.some(({ on }) => !on)) return []
     const idle = pictures.filter(({ busy, on }) => !busy && on === 'bucket')
     const ready = idle.filter(({ retryAt }) => retryAt <= Date.now())
-    for (const range of rangesOf(ready, show ? TOGETHER.now : TOGETHER.later)) {
+    for (const range of rangesOf(ready, show ? TOGETHER.now : TOGETHER.later, this.pace)) {
       if (this.running.size >= limit) break
       const { name, pack, number: first } = range[0]!
       const last = range.at(-1)!.number
@@ -335,6 +339,9 @@ export class Tiles {
       )
       .finally(() => {
         clearTimeout(timer)
+        const took = Date.now() - run.since
+        if (took > PACE.slow) this.pace = Math.max(PACE.least, this.pace / 2)
+        else if (took < PACE.quick) this.pace = Math.min(1, this.pace * 2)
         this.running.delete(run)
         for (const task of tasks) task.busy = false
         this.changed()
@@ -344,7 +351,11 @@ export class Tiles {
 }
 
 /** Puts images of a pack that lie close together in one list. The most important list comes first. */
-function rangesOf(pictures: Picture[], { gap, size }: { gap: number; size: number }): Picture[][] {
+function rangesOf(
+  pictures: Picture[],
+  { gap, size }: { gap: number; size: number },
+  pace: number,
+): Picture[][] {
   const order = new Map(pictures.map((picture, i) => [picture, i]))
   const sorted = pictures.toSorted((a, b) =>
     a.name === b.name ? a.number - b.number : a.name < b.name ? -1 : 1,
@@ -359,8 +370,8 @@ function rangesOf(pictures: Picture[], { gap, size }: { gap: number; size: numbe
       first?.name === name &&
       !first.failures &&
       !picture.failures &&
-      pack.offsets[number]! - pack.offsets[last!.number + 1]! <= gap &&
-      pack.offsets[number + 1]! - pack.offsets[first.number]! <= size
+      pack.offsets[number]! - pack.offsets[last!.number + 1]! <= gap * pace &&
+      pack.offsets[number + 1]! - pack.offsets[first.number]! <= size * pace
     if (isNear) range!.push(picture)
     else ranges.push([picture])
   }

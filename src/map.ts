@@ -243,11 +243,13 @@ export function mountMap(
     const isLoading = states.has('loading')
     const isLost = isUnusable(wanted)
     if (!isSame(wanted, shown)) {
-      const kept = shown && !tooFine(shown) ? statesOf(shown) : undefined
+      const kept = shown && !tooFine(shown) ? coverage(shown) : 0
+      const hasRested = now - goalSince >= REST
       // With nothing on screen to keep, the new map builds up on the grid.
-      if (!kept?.has('ready')) show(wanted)
-      // A map that no longer covers the screen goes as soon as the next one can take over.
-      else if (!isLoading && !isLost && (now - goalSince >= REST || hasHoles(kept))) show(wanted, now)
+      if (!kept) show(wanted)
+      // A map that no longer covers the screen goes as soon as the next one covers it better.
+      else if (!isLost && (isLoading ? hasRested && coverage(wanted) > kept : hasRested || kept < 1))
+        show(wanted, now)
     }
 
     drawGrid()
@@ -280,8 +282,12 @@ export function mountMap(
     fade = { view, since }
   }
 
-  const hasHoles = (states: Set<Found['state']>) =>
-    states.has('loading') || states.has('failed') || states.has('absent')
+  /** The part of the screen that a map covers, or 0 without a single image. A gap in the source counts as covered. */
+  function coverage({ year, level }: Layer): number {
+    const states = cells(year, state.zoom, level).map(place => tiles.find(place).state)
+    if (!states.includes('ready')) return 0
+    return states.filter(state => state === 'ready' || state === 'gap').length / states.length
+  }
 
   /** Zoomed out this far, the map on screen would be a stamp of a great many tiles. */
   const tooFine = ({ level }: Layer) => level - levelFor(state.zoom) > OUT
