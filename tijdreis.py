@@ -30,6 +30,7 @@ X0, Y0, SIZE0 = -30515500, 31112400, 256 * 3251.206502413005     # RD New, EPSG:
 AMSTERDAM = 121700, 487400
 
 ROOT = 'tiles/v1/'
+COMPLETE = ROOT + 'complete.json'   # the finished levels, replaced after each level
 ABSENT, SKIPPED, IMAGE = 0, 1, 4   # codes from IMAGE up are images in the pack
 BLANK = {
     '2979eae997e34b04': 2,   # fully transparent PNG
@@ -42,8 +43,8 @@ PACKS = 6           # packs downloading or uploading at the same time
 STORAGE = 500 * GB  # $3.59 for 31 days at $6.95 per TB per 30 days. The owner's limit is $4.
 
 
-class Refused(Stop):
-    """Esri blocks us. Do not retry, tell the owner."""
+class Retry(Stop):
+    """A later run can succeed, so systemd may restart the copy. Any other stop is final."""
 
 
 def services():
@@ -89,14 +90,16 @@ class Esri:
     def __init__(self):
         self.pace = Pace()
         self.local = threading.local()
-        self.stopped = False   # after a refusal or failure, queued requests must not go out
+        self.stopped = None   # the first failure, which also ends every queued request
 
     def get(self, service, z, row, col):
         """Return the tile's bundle tag and bytes. Both are None where Esri has no tile."""
         name = SERVICES[service]
         for attempt in range(12):
-            self.pace.wait()
-            require(not self.stopped, 'Copy stopped')
+            if not self.stopped:
+                self.pace.wait()
+            if self.stopped:
+                raise self.stopped
             try:
                 if not getattr(self.local, 'conn', None):
                     self.local.conn = http.client.HTTPSConnection(HOST, timeout=60)
@@ -110,37 +113,36 @@ class Esri:
             if response.status == 404:
                 return None, None
             if response.status in (401, 403):
-                self.stopped = True
-                raise Refused(f'Esri refuses access with HTTP {response.status}')
+                self.stopped = Stop(f'Esri refuses access with HTTP {response.status}')
+                raise self.stopped
             if response.status == 200 and data[:2] in (b'\xff\xd8', b'\x89P'):
                 return response.getheader('ETag') or name, data
             wait = response.getheader('Retry-After') or ''
             self.pace.slower(int(wait) if wait.isdigit() else min(5 * 2 ** attempt, 300))
-        raise Stop(f'Esri does not answer for {name}/{z}/{row}/{col}')
+        raise Retry(f'Esri does not answer for {name}/{z}/{row}/{col}')
 
 
 class Bucket:
     """B2 with retries. A failed call logs in again, which also renews the daily token."""
 
     def __init__(self):
-        self.b2 = B2()
+        self.b2 = None
         self.lock = threading.Lock()
 
     def retry(self, work):
         for attempt in range(9):
-            b2 = self.b2
+            b2 = None
             try:
+                with self.lock:
+                    b2 = self.b2 = self.b2 or B2()
                 return work(b2)
             except (Stop, OSError, http.client.HTTPException, ValueError) as error:
                 print(f'B2 retry after {type(error).__name__}', flush=True)
-                time.sleep(2 ** attempt)
-            try:
                 with self.lock:
                     if self.b2 is b2:
-                        self.b2 = B2()
-            except (Stop, OSError, http.client.HTTPException, ValueError):
-                pass   # the next attempt fails and logs in again
-        return work(self.b2)
+                        self.b2 = None
+                time.sleep(2 ** attempt)
+        raise Retry('B2 does not answer')
 
     def list(self, prefix=''):
         """Name to size and SHA-1 of every stored version."""
@@ -149,6 +151,8 @@ class Bucket:
             page = self.retry(lambda b2: b2.call('b2_list_file_versions', prefix=prefix,
                                                  maxFileCount=1000, **start))
             for f in page['files']:
+                if f['fileName'] == COMPLETE:
+                    continue
                 require(f['action'] == 'upload' and f['fileName'] not in found, 'Unexpected B2 version')
                 found[f['fileName']] = f['contentLength'], f['contentSha1']
             if not page['nextFileName']:
@@ -298,7 +302,8 @@ class Copy:
                 if data is None:
                     tag = tags.get(s, s)
                 else:
-                    require(tags.setdefault(s, tag) == tag, 'Esri replaced a bundle during the copy')
+                    if tags.setdefault(s, tag) != tag:
+                        raise Retry('Esri replaced a bundle during the copy')
                 require(answers.setdefault((tag, t), data) == data, 'Equal ETags with different tiles')
 
         # A missing tile has no ETag, so ask on until each service has shown one.
@@ -324,15 +329,15 @@ class Copy:
 
     def copy(self, z, row, col, want):
         """Download one pack, upload it and record it."""
-        services = {}
+        tiles = {}
         for t in range(64):
             bits = want.get((row * 8 + t // 8, col * 8 + t % 8), 0)
             for s in range(len(SERVICES)):
                 if bits >> s & 1:
-                    services.setdefault(s, []).append(t)
+                    tiles.setdefault(s, []).append(t)
         codes = [SKIPPED] * (64 * len(SERVICES))
         images = {}   # original bytes to code, so identical images are stored once
-        for (s, t), data in sorted(self.fetch(z, row, col, services).items(), key=lambda a: a[0]):
+        for (s, t), data in sorted(self.fetch(z, row, col, tiles).items(), key=lambda a: a[0]):
             if data is None:
                 code = ABSENT
             elif data in images:
@@ -368,20 +373,23 @@ class Copy:
                         print(f'Level {z}: {n}/{len(todo)} packs, {self.stored / GB:.2f} GB stored,'
                               f' {(total - count) / max(now - shown, 1):.0f} requests/s', flush=True)
                         shown, count = now, total
-            except BaseException:
-                self.esri.stopped = True
+            except BaseException as error:
+                self.esri.stopped = self.esri.stopped or error
                 for future in futures:
                     future.cancel()
                 raise
+        if todo or z == LEVELS[-1]:   # a restart must not shorten the list
+            data = encode(dict(levels=list(range(z + 1))))
+            self.bucket.retry(lambda b2: b2.put(COMPLETE, data, hashlib.sha1(data).hexdigest()))
 
-    def run(self, levels):
+    def run(self):
         stored = self.bucket.list()
         self.stored = sum(size for size, _ in stored.values())
         for name, info in self.progress.objects().items():
             require(stored.get(name) == info, f'{name} is missing or changed in B2')
         if ROOT + 'sheets.json' not in stored:
             self.bucket.put(ROOT + 'sheets.json', encode(dict(credit='Kadaster', sheets=sheets())))
-        for z in levels:
+        for z in LEVELS:
             self.level(z)
 
 
@@ -455,7 +463,7 @@ def check(esri, bucket, progress, samples=1000):
     require({k: v for k, v in stored.items() if k not in extra} == objects, 'B2 differs from the tables')
     size, _ = stored[ROOT + 'sheets.json']
     index = json.loads(bucket.read(ROOT + 'sheets.json', 0, size - 1))['sheets']
-    counts, copied, skipped, empty_sheets = [], [], [], []
+    counts, copied, skipped, gaps = [], [], [], []
     for z in LEVELS:
         want = wanted(progress, z)
         missing = {(r >> 3, c >> 3) for r, c in want} - progress.done(z)
@@ -478,7 +486,7 @@ def check(esri, bucket, progress, samples=1000):
                     copied.append((place, codes[i] - IMAGE))
                 elif codes[i] == SKIPPED:
                     skipped.append(place)
-        empty_sheets += uncovered(index, z, tables)
+        gaps += uncovered(index, z, tables)
         counts.append([[c[code] for code in range(IMAGE + 1)] for c in total])
         print(f'Level {z}: {sum(c[IMAGE] for c in total)} addresses with an image', flush=True)
 
@@ -494,22 +502,22 @@ def check(esri, bucket, progress, samples=1000):
     with ThreadPoolExecutor(16) as pool:
         good = list(pool.map(same, random.sample(copied, min(samples, len(copied)))))
         places = random.sample(skipped, min(10 * samples, len(skipped)))
+        places += [(SERVICES.index(name), *place) for _, _, name, *place, code in gaps if code == SKIPPED]
         empty = list(pool.map(blank, places))
     print(f'{sum(good)} of {len(good)} sampled images equal Esri. '
-          f'{sum(empty)} of {len(empty)} sampled skipped tiles are blank.', flush=True)
-    print(f'{len(empty_sheets)} sheet and year pairs have no image at the middle of the sheet: '
-          f'{Counter((e[0], e[1]) for e in empty_sheets).most_common(20)}', flush=True)
+          f'{sum(empty)} of {len(empty)} checked skipped tiles are blank.', flush=True)
+    print(f'{len(gaps)} times a sheet has no image at its middle, most often '
+          f'{Counter(gap[:2] for gap in gaps).most_common(20)}', flush=True)
     require(all(good), 'A stored image differs from Esri')
     require(all(empty), f'Skipped maps at {[p for p, ok in zip(places, empty) if not ok][:20]}')
     bucket.put(ROOT + 'manifest.json', encode(dict(
-        services=SERVICES, counts=counts, packs=len(objects),
+        services=SERVICES, counts=counts, packs=len(objects), gaps=gaps,
         count_order=['absent', 'skipped', 'transparent', 'white', 'image'])))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='verify the finished copy')
-    parser.add_argument('--levels', type=int, default=len(LEVELS), help='copy only the first levels')
     args = parser.parse_args()
     os.umask(0o077)
     folder = HOME / 'tijdreis'
@@ -520,17 +528,15 @@ def main():
         if args.check:
             check(esri, bucket, progress)
         else:
-            Copy(esri, bucket, progress).run(LEVELS[:args.levels])
+            Copy(esri, bucket, progress).run()
 
 
 if __name__ == '__main__':
     try:
         main()
-    except Refused as e:
-        print(e, file=sys.stderr)
-        sys.exit(2)   # systemd must not restart this one
-    except Stop as e:
+    except Retry as e:
         sys.exit(str(e))
     except Exception as e:
-        # Even exception text can include private URLs, headers or input data.
-        sys.exit(f'Copy stopped: {type(e).__name__}')
+        # Other exception texts can include private URLs, headers or input data.
+        print(e if isinstance(e, Stop) else f'Copy stopped: {type(e).__name__}', file=sys.stderr)
+        sys.exit(2)   # systemd must not restart this one

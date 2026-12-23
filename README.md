@@ -27,21 +27,21 @@ An object `tiles/v1/{z}/{row >> 3}-{col >> 3}` holds 8 by 8 tiles for all servic
 
 Services are in year order. The years 1816 to 1819, 1823 to 1829, 1830 to 1835 and 1836 to 1849 share one each. Code 0 means that Esri has no tile, 1 that the tile was not requested, 2 a transparent tile and 3 a white one. Code 4 and up is image `code - 4`. A pack without images has no object.
 
-`tiles/v1/sheets.json` is Kadaster's sheet index, most detailed series first. Take the first sheet whose `zoom`, `from` to `through` and `rings` contain the level, year and place. Its likely edition is the last of `editions` that is not after the year. Undated series have a `period` instead. `tiles/v1/manifest.json` counts the codes per level and service.
+`tiles/v1/sheets.json` is Kadaster's sheet index, most detailed series first. Take the first sheet whose `zoom`, `from` to `through` and `rings` contain the level, year and place. Its likely edition is the last of `editions` that is not after the year. Undated series have a `period` instead. `tiles/v1/complete.json` lists the finished levels. In those, a missing pack means that there is no map. `tiles/v1/manifest.json` counts the codes per level and service, and lists the sheets without an image at their middle.
 
 ### Run
 
 On the upload host, from a directory with `archive.py` and `tijdreis.py`:
 
 ```sh
-sudo systemd-run --unit=histokaart-tijdreis --uid="$(id -un)" -p WorkingDirectory="$PWD" \
+sudo systemd-run --collect --unit=histokaart-tijdreis --uid="$(id -un)" -p WorkingDirectory="$PWD" \
   -p LoadCredentialEncrypted=histokaart-upload:/etc/credstore.encrypted/histokaart-upload \
   -p LimitCORE=0 -p NoNewPrivileges=yes \
   -p Restart=on-failure -p RestartSec=300 -p RestartPreventExitStatus=2 \
   /usr/bin/python3 -B -u tijdreis.py
 ```
 
-The same command resumes after a stop or a reboot. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Add `--check` when the copy is complete. It compares B2 with the tables, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest.
+The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or B2 does not answer. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Add `--check` when the copy is complete. It compares B2 with the tables, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest.
 
 The copier stops at 500 GB in the bucket. At $6.95 per TB per 30 days that is $3.59 for 31 days before taxes, under the US$4 limit. Reads are free up to three times the stored size.
 

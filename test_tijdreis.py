@@ -16,7 +16,7 @@ class Esri:
 
     def __init__(self):
         self.pace = t.Pace()
-        self.stopped = False
+        self.stopped = None
         self.asked = Counter()
 
     def tile(self, s, z, row, col):
@@ -34,7 +34,7 @@ class Esri:
 
 class Bucket:
     def __init__(self):
-        self.files, self.fail = {}, 0
+        self.files, self.fail, self.levels = {}, 0, []
 
     def list(self, prefix=''):
         return {k: (len(v), hashlib.sha1(v).hexdigest()) for k, v in self.files.items()
@@ -46,6 +46,11 @@ class Bucket:
             raise t.Stop('B2 down')
         assert self.files.setdefault(name, data) == data
         return len(data), hashlib.sha1(data).hexdigest()
+
+    def retry(self, work):
+        class B2:
+            put = staticmethod(lambda name, data, sha1: self.levels.append(data))
+        work(B2)
 
     def read(self, name, first, last):
         return self.files[name][first:last + 1]
@@ -67,7 +72,7 @@ class Copy(unittest.TestCase):
 
     def run_copy(self):
         self.progress = t.Progress(self.path)
-        t.Copy(self.esri, self.bucket, self.progress).run(t.LEVELS)
+        t.Copy(self.esri, self.bucket, self.progress).run()
 
     def lookup(self, s, z, row, col):
         data = self.bucket.files[t.pack_name(z, row >> 3, col >> 3)]
@@ -118,8 +123,9 @@ class Copy(unittest.TestCase):
         self.bucket.fail = 1
         with self.assertRaisesRegex(t.Stop, 'B2 down'):
             self.run_copy()
-        self.esri.stopped = False
+        self.esri.stopped = None
         self.run_copy()
+        self.assertEqual(self.bucket.levels[-1], b'{"levels":[0,1,2]}')
         packs = len(self.bucket.files)
         self.esri.asked.clear()
         self.run_copy()
@@ -186,10 +192,23 @@ class Requests(unittest.TestCase):
         self.assertEqual(self.ask(Reply(404)), (None, None))
 
     def test_refusal_stops_all_requests(self):
-        with self.assertRaises(t.Refused):
+        with self.assertRaisesRegex(t.Stop, 'refuses'):
             self.ask(Reply(403))
-        with patch.object(t.time, 'sleep'), self.assertRaisesRegex(t.Stop, 'stopped'):
+        with self.assertRaisesRegex(t.Stop, 'refuses') as queued:
             self.esri.get(0, 1, 2, 3)
+        self.assertNotIsInstance(queued.exception, t.Retry)
+        self.assertEqual(self.esri.pace.requests, 1)
+
+    def test_no_answer_may_be_retried(self):
+        with self.assertRaises(t.Retry):
+            self.ask(*[Reply(503)] * 12)
+
+    def test_b2_logs_in_again(self):
+        with patch.object(t, 'B2', side_effect=['old', OSError(), 'new']) as login, \
+                patch.object(t.time, 'sleep'):
+            work = lambda b2: b2 if b2 == 'new' else (_ for _ in ()).throw(t.Stop('B2 HTTP 401'))
+            self.assertEqual(t.Bucket().retry(work), 'new')
+        self.assertEqual(login.call_count, 3)
 
 
 if __name__ == '__main__':
