@@ -27,7 +27,7 @@ type Gesture = {
   canTap: boolean
 }
 
-const SLOP = 6
+const SLOP = 5
 const DOUBLE_TAP = { time: 320, distance: 32 }
 /** Speed in CSS pixels per millisecond below which a glide ends, and how long it takes to lose 63% of its speed. */
 const GLIDE = { map: { end: 0.03, decay: 325 }, year: { end: 0.04, decay: 260 } }
@@ -115,7 +115,11 @@ export function mountInput(
     const [dx, dy] = [contact.x - x, contact.y - y]
     if (!gesture.moved) {
       gesture.moved = Math.hypot(contact.x - gesture.startX, contact.y - gesture.startY) >= SLOP
-      if (gesture.kind === 'year') return
+      if (gesture.kind === 'year') {
+        // The tape waits for a few pixels, so that a tap does not nudge it. Then it catches up with the finger.
+        if (gesture.moved) on.scrub(contact.x - gesture.startX)
+        return
+      }
     }
     if (gesture.kind === 'year') on.scrub(dx)
     else on.pan(dx, dy)

@@ -125,13 +125,18 @@ test.describe('fingers', () => {
 
   test('dragging the tape changes the year and lands on a whole one', async ({ app }) => {
     const before = await app.saved()
-    await app.drag([200, YEAR_BAND], [108, YEAR_BAND])
+    await app.drag([200, YEAR_BAND], [120, YEAR_BAND])
     await expect(app.page.locator('#tab')).toHaveText('1910')
     await app.shows(1910, 9)
     const offset = () =>
       app.page.evaluate(() => new DOMMatrix(getComputedStyle(document.getElementById('tape')!).transform).e)
     await expect.poll(offset).toBe(-(1910 - 1815) * 8)
     expect(await app.saved()).toEqual({ ...before, year: 1910 })
+  })
+
+  test('a drag of the width of one year moves one year', async ({ app }) => {
+    await app.drag([200, YEAR_BAND], [192, YEAR_BAND])
+    await expect(app.page.locator('#tab')).toHaveText('1901')
   })
 
   test('a tap on the tape rolls to that year', async ({ app }) => {

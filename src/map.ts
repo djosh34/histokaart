@@ -24,12 +24,12 @@ export type Shown = {
   state: Found['state']
 }
 
-/** The whole country fits the width of a phone. */
-const MIN_ZOOM = 2
 /** Five levels past the finest image. Those are blurry, not blocked. */
 const MAX_ZOOM = 16
-/** The part of the RD grid with the Netherlands in it. */
-const AREA = { left: 0, right: 290_000, bottom: 290_000, top: 650_000 }
+/** The part of the RD grid with the Netherlands in it. The middle of the screen stays inside. */
+const AREA = { left: 13_000, right: 279_000, bottom: 306_000, top: 616_000 }
+/** Height of the timeline and the label, which cover the map. */
+const COVERED = 130
 /** A slow tile may hold back a year change for this long. After that the tiles that did arrive show. */
 const PATIENCE = 3000
 const PAPER = '#cfd4c6'
@@ -75,9 +75,16 @@ export function mountMap(
   /** Keeps the place under (x, y) where it is. */
   function zoom(factor: number, x: number, y: number) {
     const before = metresPerPixel(state.zoom)
-    state.zoom = clamp(state.zoom + Math.log2(factor), MIN_ZOOM, MAX_ZOOM)
+    state.zoom = clamp(state.zoom + Math.log2(factor), lowestZoom(), MAX_ZOOM)
     const change = before - metresPerPixel(state.zoom)
     move(state.x + (x - width / 2) * change, state.y - (y - height / 2) * change)
+  }
+
+  /** Zoomed out as far as it goes, the whole country fits between the label and the timeline. */
+  function lowestZoom(): number {
+    const [wide, high] = [AREA.right - AREA.left, AREA.top - AREA.bottom]
+    const scale = Math.max(wide / width, high / Math.max(100, height - COVERED))
+    return Math.max(0, Math.log2(metresPerPixel(0) / scale))
   }
 
   function move(x: number, y: number) {
