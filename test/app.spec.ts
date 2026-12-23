@@ -258,13 +258,15 @@ test.describe('images', () => {
     await expect.poll(() => app.colourAt(195, 422), { timeout: 3000 }).toEqual(colourOf(1940, 9))
   })
 
-  test('requests for an earlier year that hang do not hold back the next one', async ({ app, site }) => {
+  test('requests for earlier years that hang do not hold back the next one', async ({ app, site }) => {
     await app.idle(site.bucket)
     site.bucket.onImage = ({ edition }) => {
-      if (edition === 1961) return new Promise(() => {})
+      if (edition >= 1961) return new Promise(() => {})
     }
-    await app.chooseYear(1970)
-    await app.page.waitForTimeout(500)
+    for (const year of [1970, 2010]) {
+      await app.chooseYear(year)
+      await app.page.waitForTimeout(500)
+    }
     await app.chooseYear(1940)
     await expect.poll(() => app.colourAt(195, 422), { timeout: 4000 }).toEqual(colourOf(1940, 9))
   })
