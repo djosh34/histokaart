@@ -244,12 +244,13 @@ export function mountMap(
     const isLost = isUnusable(wanted)
     if (!isSame(wanted, shown)) {
       const kept = shown && !tooFine(shown) ? coverage(shown) : 0
-      const hasRested = now - goalSince >= REST
+      const rested = now - goalSince
       // With nothing on screen to keep, the new map builds up on the grid.
       if (!kept) show(wanted)
-      // A map that no longer covers the screen goes as soon as the next one covers it better.
-      else if (!isLost && (isLoading ? hasRested && coverage(wanted) > kept : hasRested || kept < 1))
-        show(wanted, now)
+      // The next map waits until it is whole and the choice rests. A map with holes gives way sooner: at once to a whole
+      // one, and on a slow line to one that covers more.
+      else if (!isLost && !isLoading && (rested >= REST || kept < 1)) show(wanted, now)
+      else if (isLoading && rested >= PATIENCE && coverage(wanted) > kept) show(wanted, now)
     }
 
     drawGrid()

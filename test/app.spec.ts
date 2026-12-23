@@ -289,22 +289,32 @@ test.describe('images', () => {
     expect(shown.filter(colours => colours.length > 1)).toEqual([])
   })
 
-  test('a zoom out keeps the map until the next one is whole', async ({ page, site }) => {
+  test('a zoom out keeps the map until the next one is there', async ({ page, site }) => {
     let isStuck = true
-    const middle = Math.floor(rowAt(487_400, 7))
-    site.bucket.onImage = async ({ level, row }) => {
-      while (isStuck && level === 7 && row === middle) await new Promise(done => setTimeout(done, 50))
+    site.bucket.onImage = async ({ level }) => {
+      while (isStuck && level === 7) await new Promise(done => setTimeout(done, 50))
     }
     await page.goto(site.url)
     const app = new App(page)
     await app.shows(1900, 9)
     await app.pinch(200, 50)
-    await page.waitForTimeout(1000)
-    expect(await app.colourAt(195, 422)).toEqual(colourOf(1900, 9))
-    expect(await app.colourAt(3, 3), 'the grid lies around it').not.toEqual(colourOf(1900, 7))
     await expect(page.locator('#note')).toHaveText('kaart uit 1894, laadt…')
+    expect(await app.colourAt(195, 422)).toEqual(colourOf(1900, 9))
     isStuck = false
     await app.shows(1900, 7)
+  })
+
+  test('on a slow line a map with holes gives way to one that covers more', async ({ page, site }) => {
+    const middle = Math.floor(rowAt(487_400, 7))
+    site.bucket.onImage = ({ level, row }) => {
+      if (level === 7 && row === middle + 2) return new Promise(() => {})
+    }
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 9)
+    await app.pinch(200, 50)
+    await expect.poll(() => app.colourAt(195, 422)).toEqual(colourOf(1900, 7))
+    await expect.poll(() => app.colourAt(3, 3)).toEqual(colourOf(1900, 7))
   })
 
   test('once the screen is done, the next steps come to the phone: along, in, out and other years', async ({
