@@ -134,6 +134,13 @@ test.describe('fingers', () => {
     expect(await app.saved()).toEqual({ ...before, year: 1910 })
   })
 
+  test('a tap on the tape rolls to that year', async ({ app }) => {
+    await app.finger(1, 'down', 195 + 12 * 8, YEAR_BAND)
+    await app.finger(1, 'up', 195 + 12 * 8, YEAR_BAND)
+    await expect(app.page.locator('#tab')).toHaveText('1912')
+    await app.shows(1912, 9)
+  })
+
   test('a flick glides on and a touch stops it', async ({ app }) => {
     const before = await app.saved()
     await app.flick([200, 300], [275, 300])
@@ -160,7 +167,7 @@ test.describe('fingers', () => {
 })
 
 test.describe('images', () => {
-  test('a quick zoom out keeps the old picture, smaller, while the new level loads', async ({
+  test('a quick zoom out shows a coarser map while the new level loads, not an empty grid', async ({
     app,
     site,
   }) => {
@@ -173,8 +180,8 @@ test.describe('images', () => {
       await app.finger(1, 'up', 195, 322)
       await app.finger(2, 'up', 195, 522)
     }
-    expect(await app.colourAt(195, 400)).toEqual(colourOf(1900, 9))
-    await expect(app.page.locator('#note')).toContainText('laadt…')
+    await app.shows(1900, 5)
+    await expect(app.page.locator('#note')).toContainText('laadt')
   })
 
   test('years that share an image cost no request', async ({ app, site }) => {
@@ -266,14 +273,14 @@ test.describe('images', () => {
     site.bucket.onPack = (level, pack) => (level > 6 ? undefined : pack)
     await page.goto(site.url)
     await new App(page).shows(1900, 6)
-    await expect(page.locator('#series')).toHaveText('Topografische Kaart 200D')
+    await expect(page.locator('#series')).toHaveText('Topografische kaart 1:200.000')
     // The coarser levels are asked for together, so level 0 does not wait for the ones in between.
     const levels = site.bucket.log
       .filter(line => line.endsWith('tables'))
       .map(line => Number(line.split('/')[0]))
     expect(new Set(levels.slice(0, 16))).toContain(0)
     const images = site.bucket.images().map(line => Number(line.split('/')[0]))
-    expect(new Set(images), 'only the finest map is fetched').toEqual(new Set([6]))
+    expect(new Set(images), 'the finest map, and level 5 for zooming out').toEqual(new Set([6, 5]))
   })
 
   test('a place that is copied later appears when the app comes back to the front', async ({
@@ -303,7 +310,7 @@ test.describe('images', () => {
     })
     await offline.page.goto(site.url)
     await offline.shows(1900, 9)
-    await expect(offline.page.locator('#note')).toHaveText('kaart uit 1894, geen verbinding')
+    await expect(offline.page.locator('#note')).toHaveText('geen verbinding')
     await site.start()
   })
 
@@ -313,9 +320,9 @@ test.describe('images', () => {
       if (edition === 1937 && column === stuck) return new Promise(() => {})
     }
     await app.chooseYear(1940)
-    await expect(app.page.locator('#note')).toHaveText('nog kaartlaag 1900, laadt…')
+    await expect(app.page.locator('#note')).toHaveText('1940 laadt, nog 1900')
     await expect.poll(() => app.colourAt(3, 3), { timeout: 12_000 }).toEqual([160, 180, 120])
-    await expect(app.page.locator('#note'), 'the hole is not called a gap').toHaveText('laadt…')
+    await expect(app.page.locator('#note'), 'the hole is not called a gap').toHaveText('1940 laadt…')
   })
 
   test('a slow year never swaps the map for an empty grid, however long the app was idle', async ({
@@ -359,12 +366,12 @@ test.describe('images', () => {
     await site.start()
   })
 
-  test('far from the last map and without a connection, the label does not name a map', async ({
+  test('50 km from the last map and without a connection, the label does not name a map', async ({
     app,
     site,
   }) => {
     await site.stop()
-    for (let i = 0; i < 5; i++) await app.drag([195, 700], [195, 100])
+    for (let i = 0; i < 14; i++) await app.drag([195, 700], [195, 100])
     await expect(app.page.locator('#series')).toHaveText('Geen verbinding')
     await site.start()
   })
@@ -375,7 +382,7 @@ test.describe('images', () => {
   }) => {
     await site.stop()
     await app.chooseYear(1940)
-    await expect(app.page.locator('#note')).toHaveText('nog kaartlaag 1900, geen verbinding')
+    await expect(app.page.locator('#note')).toHaveText('geen verbinding, nog 1900')
     await app.shows(1900, 9)
     await site.start()
     await app.page.evaluate(() => dispatchEvent(new Event('online')))

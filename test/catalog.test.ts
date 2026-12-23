@@ -63,5 +63,5 @@ test('zooming past the finest image keeps the finest level', () => {
 test('the series follows year and zoom', () => {
   assert.equal(seriesFor(1815, 3), 'Postroutekaart')
   assert.equal(seriesFor(1900, 9), 'Topografische Militaire Kaart & Bonnebladen')
-  assert.equal(seriesFor(2026, 11), 'TOP25')
+  assert.equal(seriesFor(2026, 11), 'Topografische kaart 1:25.000')
 })

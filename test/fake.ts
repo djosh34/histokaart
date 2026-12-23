@@ -63,8 +63,10 @@ export function makePack(images: Buffer[], code: (tile: number, service: number)
 const EDITION_COUNT = EDITIONS.length
 const imageCode = (tile: number, service: number) =>
   4 + tile * EDITION_COUNT + EDITIONS.indexOf(editionOf(yearOf(service)))
-const imagesAt = (level: number) =>
-  Array.from({ length: 64 * EDITION_COUNT }, (_, i) => png(colourOf(EDITIONS[i % EDITION_COUNT]!, level)))
+const imagesAt = (level: number) => {
+  const perEdition = EDITIONS.map(year => png(colourOf(year, level)))
+  return Array.from({ length: 64 }, () => perEdition).flat()
+}
 /** Image `tile * 7 + edition` is the tile in that edition. */
 const packFor = remember((level: number) => makePack(imagesAt(level), imageCode))
 /** Every other row of tiles has no map. */

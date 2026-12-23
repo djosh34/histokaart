@@ -1,5 +1,15 @@
 /** Draws the map for the current state on one canvas. Every frame follows from the state and the tiles in memory. */
-import { columnAt, levelFor, metresPerPixel, rowAt, type Sheet, sheetAt, TILE, type View } from './catalog.ts'
+import {
+  columnAt,
+  levelFor,
+  metresPerPixel,
+  rowAt,
+  type Sheet,
+  seriesFor,
+  sheetAt,
+  TILE,
+  type View,
+} from './catalog.ts'
 import type { Found, Place, Tiles } from './tiles.ts'
 
 export type Shown = {
@@ -39,7 +49,8 @@ export function mountMap(
   let height = 0
   let density = 1
   let shownYear = state.year
-  let selected = { year: state.year, since: 0 }
+  /** The map that was asked for, and since when. */
+  let selected = { map: '', since: 0 }
   let frame = 0
   let fetching = 0
   let fetchedYear = state.year
@@ -77,11 +88,10 @@ export function mountMap(
   }
 
   /** The tiles on screen, middle first, and the ring around them that makes panning start with a filled edge. */
-  function cells(year: number): Cells {
-    const level = levelFor(state.zoom)
+  function cells(year: number, zoom = state.zoom, level = levelFor(zoom)): Cells {
     const column = columnAt(state.x, level)
     const row = rowAt(state.y, level)
-    const size = TILE * 2 ** (state.zoom - level)
+    const size = TILE * 2 ** (zoom - level)
     const halfColumns = width / 2 / size
     const halfRows = height / 2 / size
     const ring = Math.min(1, 200 / size)
@@ -114,7 +124,7 @@ export function mountMap(
     clearTimeout(fetching)
     fetching = 0
     fetchedYear = state.year
-    const { places, around } = cells(state.year)
+    const { level, places, around } = cells(state.year)
     const wanted: Place[] = []
     const tables: Place[] = []
     for (const place of [...places, ...around]) {
@@ -129,6 +139,8 @@ export function mountMap(
       wanted.push(best)
       if (best !== place) for (let above = place; above.level > 0; tables.push(above)) above = parent(above)
     }
+    // A few coarse tiles of the surroundings, last. They fill the screen when someone zooms out.
+    if (level > 3) wanted.push(...cells(state.year, state.zoom - 2.5, Math.max(0, level - 4)).places)
     tiles.want(wanted, tables, state.x, state.y)
   }
 
@@ -158,33 +170,49 @@ export function mountMap(
     cancelAnimationFrame(frame)
     frame = 0
     if (!width || !height) return
-    if (selected.year !== state.year) {
-      selected = { year: state.year, since: performance.now() }
-      setTimeout(redraw, PATIENCE + 20)
-    }
     const next = cells(state.year)
     const arriving = progress(next.places)
+    const map = `${state.year} ${seriesFor(state.year, next.level)}`
+    if (selected.map !== map) {
+      selected = { map, since: performance.now() }
+      setTimeout(redraw, PATIENCE + 20)
+    }
+    const patient = performance.now() - selected.since < PATIENCE
     if (shownYear !== state.year) {
       const settled =
         arriving.state !== 'loading' && (arriving.state !== 'failed' || next.places.some(canDraw))
-      const waitedLong = arriving.ready && performance.now() - selected.since > PATIENCE
       const old = cells(shownYear).places
-      if (settled || waitedLong || !(old.some(canDraw) || complete.some(isOnScreen))) shownYear = state.year
+      if (settled || (arriving.ready && !patient) || !(old.some(canDraw) || complete.some(isOnScreen)))
+        shownYear = state.year
     }
 
     const { places } = shownYear === state.year ? next : cells(shownYear)
     if (!['loading', 'failed'].includes(progress(places).state)) complete = places
-    const missing = places.filter(place => !['ready', 'gap'].includes(tiles.find(bestLevel(place)).state))
-    // The last complete picture, larger or smaller than it was, fills in until the tiles arrive.
-    const under = complete[0]?.year === shownYear ? complete.filter(isOnScreen) : []
+    // Coarser images fill in until the tiles arrive, and the last complete picture where that is sharper. Not when it
+    // shrank to a stamp in the middle of a map that already covers the screen.
+    const covered = places.every(place => isGap(place) || coarserOf(place))
+    const stamp = covered && (complete[0]?.level ?? 0) > next.level
+    const under =
+      complete !== places && complete[0]?.year === shownYear && !stamp ? complete.filter(isOnScreen) : []
+    // Zooming can lead to another map series. The two would make a patchwork, so the new one waits until it is whole.
+    const beneath = under[0] ?? coarserOf(places[0]!)
+    const isOther = beneath && seriesFor(shownYear, beneath.level) !== seriesFor(shownYear, next.level)
+    const waits = arriving.state === 'loading' && patient && isOther
+    const missing = places.filter(place => !isGap(place) && (waits || tiles.find(place).state !== 'ready'))
     drawGrid()
-    for (const place of missing) drawTile(coarserOf(place), place)
-    if (missing.length) drawInside(missing, under)
-    for (const place of places) drawTile(bestLevel(place), place)
+    // Coarse to fine, because a coarse tile also covers the places of finer ones.
+    const coarser = missing.map(coarserOf).filter(place => place !== undefined)
+    drawInside(missing, [...coarser.sort((a, b) => a.level - b.level), ...under])
+    if (!waits) for (const place of places) drawTile(place)
 
     const visible = places.some(canDraw) || under.length > 0
     const middle = places[0]!
-    const level = (isReady(middle) ? bestLevel(middle) : coarserOf(middle))?.level ?? next.level
+    let level = next.level
+    // The label names what lies in the middle. For a year that is still on its way, that is the map that will.
+    if (shownYear === state.year && !isGap(middle)) {
+      const top = waits || !isReady(middle) ? (under.find(isInMiddle) ?? coarserOf(middle)) : middle
+      if (top) level = bestLevel(top).level
+    }
     const sheet = sheetAt(tiles.sheets(state.x, state.y), state.year, level, state.x, state.y)
     onShown({ year: shownYear, level, sheet, visible, state: arriving.state })
     // What arrived or failed can call for images or coarser levels that were unknown at the last request.
@@ -192,12 +220,13 @@ export function mountMap(
   }
 
   const isReady = (place: Place) => tiles.find(bestLevel(place)).state === 'ready'
+  const isGap = (place: Place) => tiles.find(bestLevel(place)).state === 'gap'
   const canDraw = (place: Place) => isReady(place) || coarserOf(place) !== undefined
 
-  /** The nearest coarser tile in memory. A gap in the source has none: it stays a gap. */
+  /** The nearest coarser tile in memory, or the tile itself. A gap in the source has none: it stays a gap. */
   function coarserOf(place: Place): Place | undefined {
     let above = bestLevel(place)
-    if (tiles.find(above).state === 'gap') return
+    if (isGap(place)) return
     while (above.level > 0 && tiles.find(above).state !== 'ready') above = parent(above)
     return tiles.find(above).state === 'ready' ? above : undefined
   }
@@ -207,8 +236,15 @@ export function mountMap(
     return isReady(place) && left < canvas.width && top < canvas.height && right > 0 && bottom > 0
   }
 
-  /** Draws `picture` only where `places` are. */
+  function isInMiddle(place: Place): boolean {
+    const [left, top, right, bottom] = edges(place)
+    const [x, y] = [canvas.width / 2, canvas.height / 2]
+    return left <= x && x < right && top <= y && y < bottom
+  }
+
+  /** Draws `picture` only where `places` are. Coarse tiles are drawn whole, so no edges show inside them. */
   function drawInside(places: Place[], picture: Place[]) {
+    if (!places.length) return
     context.save()
     context.beginPath()
     for (const place of places) {
@@ -216,20 +252,28 @@ export function mountMap(
       context.rect(left, top, right - left, bottom - top)
     }
     context.clip()
-    for (const place of picture) drawTile(bestLevel(place), place)
+    const drawn = new Set<string>()
+    for (const place of picture.map(bestLevel)) {
+      const key = `${place.level}/${place.row}/${place.column}`
+      if (!drawn.has(key)) drawTile(place)
+      drawn.add(key)
+    }
     context.restore()
   }
 
-  /** Draws the part of an image that covers `place`. The image can come from a coarser level. */
-  function drawTile(source: Place | undefined, place: Place) {
-    if (!source) return
-    const found = tiles.find(source)
+  function drawTile(place: Place) {
+    const found = tiles.find(place)
     if (found.state !== 'ready') return
-    const parts = 2 ** (place.level - source.level)
-    const size = found.image.width / parts
+    const { image } = found
     const [left, top, right, bottom] = edges(place)
-    const [sx, sy] = [(place.column % parts) * size, (place.row % parts) * size]
-    context.drawImage(found.image, sx, sy, size, size, left, top, right - left, bottom - top)
+    const [scaleX, scaleY] = [(right - left) / image.width, (bottom - top) / image.height]
+    // Only the pixels on screen: far past its own level an image is many times larger than the canvas.
+    const x = Math.max(0, Math.floor(-left / scaleX) - 1)
+    const y = Math.max(0, Math.floor(-top / scaleY) - 1)
+    const w = Math.min(image.width, Math.ceil((canvas.width - left) / scaleX) + 1) - x
+    const h = Math.min(image.height, Math.ceil((canvas.height - top) / scaleY) + 1) - y
+    if (w <= 0 || h <= 0) return
+    context.drawImage(image, x, y, w, h, left + x * scaleX, top + y * scaleY, w * scaleX, h * scaleY)
   }
 
   /** Where a tile lies, in whole device pixels. Neighbours share an edge, so no seam shows between them. */

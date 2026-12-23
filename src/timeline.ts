@@ -53,19 +53,26 @@ export function mountTimeline(
     set(position - dx / YEAR_WIDTH)
   }
 
-  /** Rolls to the middle of the year it is on. */
-  function land() {
+  /** Rolls to a year, or to the middle of the one it is on. */
+  function land(to = year, duration = LANDING) {
     cancelAnimationFrame(landing)
     const from = position
     const start = performance.now()
     const step = (now: number) => {
-      const part = Math.min(1, Math.max(0, (now - start) / LANDING))
-      set(from + (year - from) * part * (2 - part))
+      const part = Math.min(1, Math.max(0, (now - start) / duration))
+      set(from + (to - from) * part * (2 - part))
       if (part < 1) landing = requestAnimationFrame(step)
     }
-    if (from !== year) step(start)
+    if (from !== to) step(start)
+  }
+
+  /** Rolls to the year at a place on the screen. */
+  function pick(x: number) {
+    const { left, width } = band.getBoundingClientRect()
+    const picked = Math.round(position + (x - left - width / 2) / YEAR_WIDTH)
+    land(Math.min(LAST_YEAR, Math.max(FIRST_YEAR, picked)), 2 * LANDING)
   }
 
   new ResizeObserver(arrangeLabels).observe(band)
-  return { set, scrub, land }
+  return { set, scrub, land, pick }
 }

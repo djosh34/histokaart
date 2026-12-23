@@ -7,6 +7,7 @@ export default defineConfig({
   workers: 4,
   forbidOnly: Boolean(process.env.CI),
   // WebKit draws on the processor here, so give it time on a busy machine.
+  timeout: 60_000,
   expect: { timeout: 10_000 },
   reporter: 'list',
   use: { ...devices['iPhone 15'], viewport: { width: 390, height: 844 }, trace: 'retain-on-failure' },

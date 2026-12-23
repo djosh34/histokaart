@@ -286,10 +286,9 @@ button {
     system-ui,
     sans-serif;
   color: var(--mint);
-  transition: opacity 0.12s linear;
 }
 #tape span.hidden {
-  opacity: 0;
+  visibility: hidden;
 }
 #needle {
   position: absolute;
@@ -306,6 +305,12 @@ button {
   outline: 3px solid var(--red);
   outline-offset: 2px;
 }
+/* The longest usual name fits on one line. */
+@media (max-width: 349px) {
+  #label {
+    font-size: 13px;
+  }
+}
 /* A phone on its side. */
 @media (max-height: 430px) {
   #time {
@@ -321,10 +326,5 @@ button {
   #update {
     justify-self: start;
     max-width: 100%;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  #tape span {
-    transition: none;
   }
 }

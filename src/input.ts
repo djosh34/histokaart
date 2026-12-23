@@ -10,13 +10,22 @@ type Actions = {
   pan(dx: number, dy: number): void
   zoom(factor: number, x: number, y: number): void
   scrub(dx: number): void
+  /** A tap on the timeline. */
+  pick(x: number): void
   /** The finger let go and the motion after it, if any, is over. */
   settle(surface: Surface): void
 }
 
 type Contact = { x: number; y: number }
 /** What the current fingers are doing. `year` starts moving the timeline after a few pixels. */
-type Gesture = { kind: Surface | 'pinch'; startX: number; startY: number; startTime: number; moved: boolean }
+type Gesture = {
+  kind: Surface | 'pinch'
+  startX: number
+  startY: number
+  startTime: number
+  moved: boolean
+  canTap: boolean
+}
 
 const SLOP = 6
 const DOUBLE_TAP = { time: 320, distance: 32 }
@@ -34,12 +43,14 @@ export function mountInput(
   let lastTap = { x: 0, y: 0, time: Number.NEGATIVE_INFINITY }
   let motion: { frame: number; surface: Surface } | undefined
 
-  function stopMotion() {
-    if (!motion) return
+  /** Returns whether anything moved. */
+  function stopMotion(): boolean {
+    if (!motion) return false
     const { frame, surface } = motion
     motion = undefined
     cancelAnimationFrame(frame)
     on.settle(surface)
+    return true
   }
 
   /** Runs `step` every frame until it returns false. */
@@ -55,7 +66,7 @@ export function mountInput(
   }
 
   function begin(kind: Gesture['kind'], contact: Contact, time: number) {
-    gesture = { kind, startX: contact.x, startY: contact.y, startTime: time, moved: false }
+    gesture = { kind, startX: contact.x, startY: contact.y, startTime: time, moved: false, canTap: false }
     speed = { x: 0, y: 0, time }
   }
 
@@ -72,7 +83,8 @@ export function mountInput(
     // A primary contact is the only finger on the screen, so anything still listed was never reported as lifted.
     if (event.isPrimary) release()
     if (!surface || event.button) return
-    stopMotion()
+    // A tap that stops the tape should not also pick a year.
+    const stopped = stopMotion()
     on.touch()
     // A finger that is already moving the timeline keeps doing so. Others join a pinch, wherever they land.
     if (contacts.size === 2 || (gesture?.kind === 'year' && gesture.moved)) return
@@ -84,6 +96,7 @@ export function mountInput(
     const contact = { x: event.clientX, y: event.clientY }
     contacts.set(event.pointerId, contact)
     begin(contacts.size === 2 ? 'pinch' : surface, contact, event.timeStamp)
+    gesture!.canTap = !stopped
   }
 
   function drag(event: PointerEvent) {
@@ -129,11 +142,13 @@ export function mountInput(
       gesture.moved = true
       return
     }
-    const { kind, moved, startTime } = gesture
+    const { kind, moved, startTime, canTap } = gesture
     gesture = undefined
     const surface = kind === 'year' ? 'year' : 'map'
     if (event.type !== 'pointerup') return on.settle(surface)
-    if (!moved && surface === 'map' && event.timeStamp - startTime < 300) return tap(event)
+    const quick = !moved && event.timeStamp - startTime < 300
+    if (quick && surface === 'map') return tap(event)
+    if (quick && canTap) return on.pick(event.clientX)
     if (!moved || event.timeStamp - speed.time > 90) return on.settle(surface)
     glide(surface)
   }

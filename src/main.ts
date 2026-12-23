@@ -43,24 +43,24 @@ function saveSoon() {
   saving = window.setTimeout(save, 300)
 }
 
-const WAITING: Record<Shown['state'], [first: string, note: string]> = {
-  ready: ['', ''],
-  loading: ['Kaart laadt…', 'laadt…'],
-  failed: ['Geen verbinding', 'geen verbinding'],
-  gap: ['Geen kaart op deze plek', ''],
-  absent: ['Nog niet in het archief', ''],
+/** What the label says when no map is on screen. */
+const NOTHING: Record<Shown['state'], string> = {
+  ready: '',
+  loading: 'Kaart laadt…',
+  failed: 'Geen verbinding',
+  gap: 'Geen kaart op deze plek',
+  absent: 'Nog niet in het archief',
 }
 
-/** Names the map of the selected year at once, and says so while an older one is still on screen. */
+/** Names the map of the selected year at once. One short line says whether it is there, so the label stays put. */
 function describe({ year, level, sheet, visible, state: progress }: Shown) {
-  const [first, waiting] = WAITING[progress]
-  const notes = [
-    visible && sheet ? dateOf(sheet, state.year) : '',
-    visible && year !== state.year ? `nog kaartlaag ${year}` : '',
-  ]
-  if (visible && (progress === 'loading' || progress === 'failed')) notes.push(waiting)
-  setText('series', visible ? (sheet ? seriesOf(sheet) : seriesFor(state.year, level)) : first)
-  setText('note', notes.filter(Boolean).join(', '))
+  setText('series', visible ? (sheet ? seriesOf(sheet) : seriesFor(state.year, level)) : NOTHING[progress])
+  const date = sheet ? dateOf(sheet, state.year) : ''
+  const old = year === state.year ? '' : `, nog ${year}`
+  let note = date
+  if (progress === 'loading') note = `${date || state.year} laadt${old || '…'}`
+  if (progress === 'failed') note = `geen verbinding${old}`
+  setText('note', visible ? note : '')
 }
 function setText(id: string, text: string) {
   const target = element(id)
@@ -97,6 +97,7 @@ const input = mountInput(element('stage'), surfaceAt, {
     saveSoon()
   },
   scrub: timeline.scrub,
+  pick: timeline.pick,
   settle: surface => {
     if (surface === 'year') timeline.land()
     else map.commit()
