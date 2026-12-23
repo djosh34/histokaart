@@ -21,7 +21,9 @@ export class Archive {
   /** The tables of a pack. `gap`: the source has no maps there. `absent`: they are not copied yet. */
   async pack(name: string): Promise<Pack | 'gap' | 'absent'> {
     const kept = await stored(name)
-    if (kept) return kept.byteLength ? (readPack(kept) as Pack) : 'gap'
+    if (kept && !kept.byteLength) return 'gap'
+    const tables = kept && tablesOf(kept)
+    if (tables) return tables
     let head = await this.read(name, 0, HEAD - 1)
     if (!head) {
       // A missing pack says nothing until its level is finished. After that it is a gap, and an empty file marks it.
@@ -31,8 +33,8 @@ export class Archive {
     }
     const size = readPack(head)
     if (typeof size === 'number') head = await this.read(name, 0, size - 1)
-    const pack = head && readPack(head)
-    if (!pack || typeof pack === 'number') throw new Error('Short pack')
+    const pack = head && tablesOf(head)
+    if (!pack) throw new Error('Short pack')
     store(name, head!)
     return pack
   }
@@ -96,6 +98,16 @@ export class Archive {
 
   private read(name: string, first?: number, last?: number) {
     return this.bucket.read(ROOT + name, AbortSignal.timeout(TIMEOUT), first, last)
+  }
+}
+
+/** Undefined when a file is too short or not a pack. */
+function tablesOf(file: ArrayBuffer): Pack | undefined {
+  try {
+    const pack = readPack(file)
+    return typeof pack === 'number' ? undefined : pack
+  } catch {
+    return undefined
   }
 }
 

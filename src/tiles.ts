@@ -11,12 +11,14 @@ export type Place = { year: number; level: number; row: number; column: number }
 
 type Task = { busy: boolean; failures: number; retryAt: number }
 type Entry<T> = Task & { value?: T }
+/** A pack with what is known about its images, by number. */
+type PackEntry = Entry<Pack | 'gap' | 'absent'> & { pictures?: Map<number, Picture> }
 /** An image in a pack. `on` says where it is, once that is known. */
 type Picture = Task & { key: string; name: string; pack: Pack; number: number; on?: 'phone' | 'bucket' }
 
 /** Browsers open six connections to a host. */
 const PARALLEL = 6
-/** Preloading leaves connections free, so that the screen never waits for one. */
+/** Everything outside the screen leaves connections free, so that a new screen never waits for one. */
 const PARALLEL_LATER = 3
 /** Preloading starts when nothing new was asked for during this time. */
 const CALM = 250
@@ -33,9 +35,8 @@ const SHEET_LEVEL = 8
 
 export class Tiles {
   private archive: Archive
-  private packs = new Map<string, Entry<Pack | 'gap' | 'absent'>>()
+  private packs = new Map<string, PackEntry>()
   private squares = new Map<string, Entry<Sheet[]>>()
-  private pictures = new Map<string, Picture>()
   private images = new Map<string, ImageBitmap>()
   private screen: Place[] = []
   private edge: Place[] = []
@@ -60,11 +61,11 @@ export class Tiles {
     if (typeof pack === 'string') return { state: pack }
     const number = imageIn(pack, place.row, place.column, place.year)
     if (number === undefined) return { state: 'gap' }
-    const key = `${name}/${number}`
-    let picture = this.pictures.get(key)
+    entry!.pictures ??= new Map()
+    let picture = entry!.pictures.get(number)
     if (!picture) {
-      picture = { ...task(), key, name, pack, number }
-      this.pictures.set(key, picture)
+      picture = { ...task(), key: `${name}/${number}`, name, pack, number }
+      entry!.pictures.set(number, picture)
     }
     return { state: 'known', picture }
   }
@@ -96,6 +97,7 @@ export class Tiles {
     this.later = later
     this.square = squareAt(x, y)
     this.calmAt = Date.now() + CALM
+    this.dropPacks()
     this.pump()
   }
 
@@ -104,8 +106,8 @@ export class Tiles {
     this.archive.forgetProgress()
     for (const [name, entry] of this.packs) if (entry.value === 'absent') this.packs.delete(name)
     for (const [name, entry] of this.squares) if (!entry.value?.length) this.squares.delete(name)
-    for (const tasks of [this.packs, this.squares, this.pictures])
-      for (const task of tasks.values()) task.retryAt = 0
+    const pictures = Array.from(this.packs.values(), ({ pictures }) => [...(pictures?.values() ?? [])]).flat()
+    for (const task of [...this.packs.values(), ...this.squares.values(), ...pictures]) task.retryAt = 0
     this.pump()
   }
 
@@ -113,10 +115,10 @@ export class Tiles {
   private pump() {
     clearTimeout(this.timer)
     const due: number[] = []
-    if (this.show(this.screen, due)) {
+    if (this.show(this.screen, PARALLEL, due)) {
       due.push(this.load(this.squares, this.square, PARALLEL, () => this.archive.sheets(this.square)))
       // Preloading waits until everything to draw is there and the map has come to rest.
-      if (this.show(this.edge, due) && this.isDone([...this.screen, ...this.edge])) {
+      if (this.show(this.edge, PARALLEL_LATER, due) && this.isDone([...this.screen, ...this.edge])) {
         due.push(this.calmAt)
         if (this.calmAt <= Date.now()) this.preload(due)
       }
@@ -126,15 +128,15 @@ export class Tiles {
   }
 
   /** Gets places ready to draw. Returns whether every request for them has left, so that others can follow. */
-  private show(places: Place[], due: number[]): boolean {
-    due.push(...this.loadPacks(places, PARALLEL))
+  private show(places: Place[], limit: number, due: number[]): boolean {
+    due.push(...this.loadPacks(places, limit))
     const pictures = this.picturesOf(places).filter(({ key }) => !this.images.has(key))
     this.look(pictures, async picture => {
       const image = await this.archive.image(picture.name, picture.number)
       if (image) this.keep(picture, image)
       return Boolean(image)
     })
-    due.push(...this.fetch(pictures, PARALLEL, true))
+    due.push(...this.fetch(pictures, limit, true))
     const hasLeft = ({ on, busy, failures }: Picture) => on && (busy || failures > 0)
     return !places.some(place => this.lookup(place).state === 'loading') && pictures.every(hasLeft)
   }
@@ -144,6 +146,15 @@ export class Tiles {
     const pictures = this.picturesOf(this.later).filter(({ on }) => on !== 'phone')
     this.look(pictures, ({ key }) => isStored(key))
     due.push(...this.fetch(pictures, PARALLEL_LATER, false))
+  }
+
+  /** Drops the oldest tables, but none that the map needs now. */
+  private dropPacks() {
+    const needed = new Set([...this.screen, ...this.edge, ...this.later].map(nameOf))
+    for (const [name, { busy }] of this.packs) {
+      if (this.packs.size <= KEEP_PACKS) return
+      if (!busy && !needed.has(name)) this.packs.delete(name)
+    }
   }
 
   private isDone(places: Place[]): boolean {
@@ -210,7 +221,7 @@ export class Tiles {
           )
         // What lies in between came along. It belongs to a place or a year nearby.
         for (const number of files.keys()) {
-          const picture = this.pictures.get(`${name}/${number}`)
+          const picture = this.packs.get(name)?.pictures?.get(number)
           if (picture) picture.on = 'phone'
         }
       })
@@ -246,10 +257,6 @@ export class Tiles {
       .finally(() => {
         this.active--
         for (const task of tasks) task.busy = false
-        for (const name of this.packs.keys()) {
-          if (this.packs.size <= KEEP_PACKS) break
-          this.packs.delete(name)
-        }
         this.changed()
         this.pump()
       })

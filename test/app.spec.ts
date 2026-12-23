@@ -244,18 +244,55 @@ test.describe('images', () => {
     expect(site.bucket.images().length).toBeGreaterThanOrEqual(3 * site.bucket.requests)
   })
 
-  test('the screen does not wait for preloading', async ({ app, site }) => {
-    await app.idle(site.bucket)
-    let held = 0
-    site.bucket.onImage = ({ edition }) => {
-      if (edition === 1902 || edition === 1850) return
-      held++
-      return new Promise(() => {})
+  test('a new screen does not wait for what lies outside it', async ({ page, site }) => {
+    // The images right of the screen lie in other packs, one request per row. They and other levels never arrive.
+    const right = Math.ceil(columnAt(121_700, 9) / 8) * 8
+    site.bucket.onImage = ({ level, column }) => {
+      if (level !== 9 || column >= right) return new Promise(() => {})
     }
-    await app.chooseYear(1950)
-    await expect.poll(() => held).toBeGreaterThan(0)
-    await app.chooseYear(1904)
-    await app.shows(1904, 9)
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 9)
+    await page.waitForTimeout(500)
+    await app.chooseYear(1940)
+    await expect.poll(() => app.colourAt(195, 422), { timeout: 3000 }).toEqual(colourOf(1940, 9))
+  })
+
+  test('a storage that hangs does not keep the map away', async ({ page, site }) => {
+    await page.addInitScript(() => {
+      Cache.prototype.match = () => new Promise(() => {})
+    })
+    await page.goto(site.url)
+    await new App(page).shows(1900, 9)
+  })
+
+  test('damaged tables on the phone are fetched again', async ({ app, site }) => {
+    await app.idle(site.bucket)
+    await app.page.evaluate(async () => {
+      for (const name of (await caches.keys()).filter(name => name.startsWith('histokaart-maps-'))) {
+        const cache = await caches.open(name)
+        for (const request of await cache.keys())
+          if (/maps\/9\/\d+-\d+$/.test(request.url))
+            await cache.put(request, new Response(new Uint8Array(512)))
+      }
+    })
+    await app.page.reload()
+    await app.shows(1900, 9)
+  })
+
+  test('in a half-copied level the nearby years come at the sharpest level there is', async ({
+    page,
+    site,
+  }) => {
+    site.bucket.onPack = (level, pack) => (level > 8 ? undefined : pack)
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 8)
+    await app.idle(site.bucket)
+    await site.stop()
+    await app.chooseYear(1902)
+    await app.shows(1902, 8)
+    await site.start()
   })
 
   test('returning to a place again and again always shows the map', async ({ app, site }) => {

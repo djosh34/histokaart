@@ -12,23 +12,34 @@ let shelves: Promise<Shelves | undefined> | undefined
 /** Files that are being written. */
 const writing = new Map<string, ArrayBuffer>()
 
+/** The storage of the phone answers within milliseconds. When it hangs, the bucket is faster. */
+const PATIENCE = 2000
+
 /** A file that was stored before. */
 export async function stored(name: string): Promise<ArrayBuffer | undefined> {
-  if (writing.has(name)) return writing.get(name)
-  const now = await opened()
-  const newer = await now?.newer.match(address(name))
-  if (newer) return newer.arrayBuffer()
-  const older = await now?.older.match(address(name))
-  if (!older) return
-  const file = await older.arrayBuffer()
-  store(name, file)
-  return file
+  return writing.get(name) ?? inTime(find(name).then(response => response?.arrayBuffer()))
 }
 
 export async function isStored(name: string): Promise<boolean> {
-  if (writing.has(name)) return true
+  return writing.has(name) || Boolean(await inTime(find(name)))
+}
+
+async function find(name: string): Promise<Response | undefined> {
   const now = await opened()
-  return Boolean((await now?.newer.match(address(name))) ?? (await now?.older.match(address(name))))
+  const newer = await now?.newer.match(address(name))
+  if (newer) return newer
+  const older = await now?.older.match(address(name))
+  // Seen again, so it moves to the newer cache.
+  older
+    ?.clone()
+    .arrayBuffer()
+    .then(file => store(name, file))
+  return older
+}
+
+function inTime<T>(reading: Promise<T>): Promise<T | undefined> {
+  const late = new Promise<undefined>(done => setTimeout(done, PATIENCE, undefined))
+  return Promise.race([reading, late]).catch(() => undefined)
 }
 
 /** Storing may fail when the phone is full. The map works without it. */

@@ -151,7 +151,7 @@ export function mountMap(
     if (level < MAX_LEVEL) views.push(cells(year, zoom, level + 1))
     for (const step of NEARBY)
       if (year + step >= FIRST_YEAR && year + step <= LAST_YEAR) views.push(cells(year + step))
-    return views.flat()
+    return views.flat().map(bestLevel)
   }
 
   /** While the map moves this runs a few times a second, and not at all during a fast flick. */
