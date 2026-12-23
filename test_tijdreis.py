@@ -263,6 +263,8 @@ class Requests(unittest.TestCase):
         self.ask(Reply(500), Reply(200, WHITE, ETag='tag'))
         self.assertEqual(self.esri.pace.rate, 500.005)
         self.assertEqual(self.esri.pace.speeds, [300, 600, 1000])
+        self.ask(Reply(502), Reply(429), Reply(200, WHITE, ETag='tag'))   # the throttle still counts
+        self.assertEqual(self.esri.pace.speeds, [300, 600])
 
     def test_a_throttle_lowers_the_maximum(self):
         pace, clock = t.Pace(), Clock()

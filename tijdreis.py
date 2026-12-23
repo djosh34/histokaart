@@ -70,7 +70,7 @@ class Pace:
         self.lock = threading.Lock()
         self.speeds = list(SPEEDS)
         self.rate = self.speeds[-1]
-        self.next = self.slowed = self.resume = 0
+        self.next = self.slowed = self.lowered = self.resume = 0
         self.requests = 0
 
     def wait(self):
@@ -90,10 +90,12 @@ class Pace:
         with self.lock:
             now = time.monotonic()
             self.resume = max(self.resume, now + pause)
-            if now - self.slowed > 30:   # one halving per burst of refusals
-                self.rate, self.slowed = max(self.rate / 2, 2), now
-                if throttled and len(self.speeds) > 1:
+            if throttled and now - self.lowered > 30:   # once per burst of refusals
+                self.lowered = now
+                if len(self.speeds) > 1:
                     self.speeds.pop()   # back to the last speed that worked
+            if now - self.slowed > 30:   # one halving per burst
+                self.rate, self.slowed = max(self.rate / 2, 2), now
                 print(f"Esri {'throttles' if throttled else 'fails'}: "
                       f'{self.rate:.0f} requests/s after {pause} s', flush=True)
 
