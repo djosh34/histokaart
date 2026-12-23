@@ -22,16 +22,17 @@ type Picture = Task & { key: string; name: string; pack: Pack; number: number; o
 const PARALLEL = 6
 /** Everything outside the screen leaves connections free, so that a new screen never waits for one. */
 const PARALLEL_LATER = 3
-/** A normal request ends within this time. An older one that nobody needs any more makes room. */
+/** A normal request ends within this time. An older one makes room for the screen. */
 const STALE = 1000
 /** Preloading starts when nothing new was asked for during this time. */
 const CALM = 250
 /** After a preload failed, the next one waits this long. */
 const REST = 10_000
-/** Images this close together come with one request. Most of a request is waiting, the size hardly matters. */
-const NEAR = 100_000
-/** Smaller requests show something sooner on a slow connection. */
-const LARGEST = 250_000
+/**
+ * Images at most `gap` bytes apart come with one request of at most `size` bytes. Most of a request is waiting, so
+ * together is faster. Smaller requests show something sooner, larger ones get more to the phone.
+ */
+const TOGETHER = { now: { gap: 100_000, size: 250_000 }, later: { gap: 300_000, size: 600_000 } }
 /** Decoded images take 256 kB each. A phone screen with its edge needs about 40. */
 const KEEP_IMAGES = 300
 /** Tables take about 40 kB each. */
@@ -122,11 +123,11 @@ export class Tiles {
     clearTimeout(this.timer)
     const now = Date.now()
     const due: number[] = []
+    if (this.isLoading(this.screen)) this.cancelStale(due)
     if (this.show(this.screen, PARALLEL, due))
       due.push(
         this.load(this.squares, this.square, PARALLEL, signal => this.archive.sheets(this.square, signal)),
       )
-    else if (this.running.size >= PARALLEL) this.cancelStale(due)
     // The rest starts when the screen is there. On a slow connection it would only take bandwidth away.
     if (!this.isLoading(this.screen)) {
       this.show(this.edge, PARALLEL_LATER, due)
@@ -153,7 +154,7 @@ export class Tiles {
     return !places.some(place => this.lookup(place).state === 'loading') && pictures.every(hasLeft)
   }
 
-  /** Requests are not cancelled at once, because that closes a connection and a new one takes long to open. */
+  /** Stops what the screen does not need. Not at once, because that closes a connection and a new one takes long to open. */
   private cancelStale(due: number[]) {
     const packs = this.screen.map(place => this.packs.get(nameOf(place)))
     const needed = new Set<Task | undefined>([...packs, ...this.picturesOf(this.screen)])
@@ -236,7 +237,8 @@ export class Tiles {
   private fetch(pictures: Picture[], limit: number, show: boolean): number[] {
     if (pictures.some(({ on }) => !on)) return []
     const idle = pictures.filter(({ busy, on }) => !busy && on === 'bucket')
-    for (const range of rangesOf(idle.filter(({ retryAt }) => retryAt <= Date.now()))) {
+    const ready = idle.filter(({ retryAt }) => retryAt <= Date.now())
+    for (const range of rangesOf(ready, show ? TOGETHER.now : TOGETHER.later)) {
       if (this.running.size >= limit) break
       const { name, pack, number: first } = range[0]!
       const last = range.at(-1)!.number
@@ -278,10 +280,13 @@ export class Tiles {
     const run = { tasks, since: Date.now(), abort: new AbortController() }
     this.running.add(run)
     let isLate = false
-    const timer = setTimeout(() => {
-      isLate = true
-      run.abort.abort()
-    }, TIMEOUT)
+    const timer = setTimeout(
+      () => {
+        isLate = true
+        run.abort.abort()
+      },
+      isLater ? 4 * TIMEOUT : TIMEOUT,
+    )
     for (const task of tasks) task.busy = true
     work(run.abort.signal)
       .then(
@@ -313,7 +318,7 @@ export class Tiles {
 }
 
 /** Puts images of a pack that lie close together in one list. The most important list comes first. */
-function rangesOf(pictures: Picture[]): Picture[][] {
+function rangesOf(pictures: Picture[], { gap, size }: { gap: number; size: number }): Picture[][] {
   const order = new Map(pictures.map((picture, i) => [picture, i]))
   const sorted = pictures.toSorted((a, b) =>
     a.name === b.name ? a.number - b.number : a.name < b.name ? -1 : 1,
@@ -328,8 +333,8 @@ function rangesOf(pictures: Picture[]): Picture[][] {
       first?.name === name &&
       !first.failures &&
       !picture.failures &&
-      pack.offsets[number]! - pack.offsets[last!.number + 1]! <= NEAR &&
-      pack.offsets[number + 1]! - pack.offsets[first.number]! <= LARGEST
+      pack.offsets[number]! - pack.offsets[last!.number + 1]! <= gap &&
+      pack.offsets[number + 1]! - pack.offsets[first.number]! <= size
     if (isNear) range!.push(picture)
     else ranges.push([picture])
   }

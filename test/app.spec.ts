@@ -284,6 +284,25 @@ test.describe('images', () => {
     await expect.poll(() => app.colourAt(195, 422), { timeout: 4000 }).toEqual(colourOf(1940, 9))
   })
 
+  test('on a slow connection a new screen stops the preloading', async ({ page, site }) => {
+    let preloading = 0
+    site.bucket.onImage = ({ edition }) => {
+      if (edition === 1894 || edition === 1937) return
+      preloading++
+      return new Promise(() => {})
+    }
+    let stopped = 0
+    page.on('requestfailed', () => stopped++)
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 9)
+    await expect.poll(() => preloading).toBeGreaterThan(0)
+    await page.waitForTimeout(1200)
+    await app.chooseYear(1940)
+    await app.shows(1940, 9)
+    expect(stopped).toBeGreaterThan(0)
+  })
+
   test('after preloading failed, the screen can still ask for the same images at once', async ({
     page,
     site,

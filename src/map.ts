@@ -142,13 +142,13 @@ export function mountMap(
     return list
   }
 
-  /** Where someone can go from here: further along, out, in, or to another year. */
+  /** Where someone can go from here: further along, in, out, or to another year. */
   function nextViews(): Place[] {
     const { year, zoom } = state
     const level = levelFor(zoom)
     const views = [cells(year, zoom, level, EDGE.later)]
-    if (level > 0) views.push(cells(year, zoom - 1, level - 1, EDGE.ready))
     if (level < MAX_LEVEL) views.push(cells(year, zoom, level + 1))
+    if (level > 0) views.push(cells(year, zoom - 1, level - 1, EDGE.ready))
     for (const step of NEARBY)
       if (year + step >= FIRST_YEAR && year + step <= LAST_YEAR) views.push(cells(year + step))
     return views.flat().map(bestLevel)
