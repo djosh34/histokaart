@@ -214,6 +214,11 @@ test.describe('images', () => {
     await page.goto(host.url)
     await new App(page).shows(1900, 6)
     await expect(page.locator('#series')).toHaveText('Topografische Kaart 200D')
+    // The coarser levels are asked for together, so level 0 does not wait for the ones in between.
+    const levels = host.archive.log
+      .filter(line => line.startsWith('k/'))
+      .map(line => Number(line.split('/')[1]))
+    expect(new Set(levels.slice(0, 16))).toContain(0)
   })
 
   test('a place that is copied later appears when the app comes back to the front', async ({

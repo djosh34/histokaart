@@ -101,11 +101,14 @@ export function mountMap(
     return best
   }
 
-  /** After a failure the coarser maps are worth asking for too. The phone may still have those. */
+  /**
+   * Where the archive has no copy yet, or the host cannot be reached, a coarser map stands in. Ask for all of them at
+   * once: one level at a time would take a round trip each. They cover more ground, so there are few.
+   */
   function withFallbacks(place: Place): Place[] {
-    const list = [bestLevel(place)]
-    for (let last = list[0]!; last.level > 0 && tiles.find(last).state === 'failed'; list.push(last))
-      last = bestLevel(parent(last))
+    const list = [place]
+    if (['absent', 'failed'].includes(tiles.find(place).state))
+      for (let above = place; above.level > 0; list.push(above)) above = parent(above)
     return list
   }
 
