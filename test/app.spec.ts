@@ -1,6 +1,6 @@
 import { columnAt, metresPerPixel } from '../src/catalog.ts'
 import { App, expect, test } from './app.ts'
-import { colourOf, GAPS } from './fake.ts'
+import { colourOf, GAPS, stripes } from './fake.ts'
 
 /** Metres that one screen pixel covers at the zoom the app starts with. */
 const SCALE = metresPerPixel(9)
@@ -22,6 +22,7 @@ test.describe('opening', () => {
     await app.chooseYear(1905)
     await app.shows(1905, 9)
     const before = await app.saved()
+    await app.stored(site.bucket.log.length)
     await app.page.close()
 
     site.bucket.log = []
@@ -33,7 +34,7 @@ test.describe('opening', () => {
   })
 
   test('opens without the host after one visit', async ({ app, site, context }) => {
-    await app.page.waitForTimeout(500)
+    await app.stored(site.bucket.log.length)
     await app.page.close()
     await site.stop()
     const offline = new App(await context.newPage())
@@ -222,6 +223,31 @@ test.describe('images', () => {
     for (const lines of colours) expect(lines).toBeGreaterThan(8)
   })
 
+  test('a gap stays a gap while the tiles next to it are on their way', async ({ app, site }) => {
+    site.bucket.onPack = level => stripes(level)
+    site.bucket.onImage = () => new Promise(() => {})
+    await app.finger(1, 'down', 195, 372)
+    await app.finger(2, 'down', 195, 472)
+    await app.finger(1, 'move', 195, 322)
+    await app.finger(2, 'move', 195, 522)
+    await app.finger(1, 'up', 195, 322)
+    await app.finger(2, 'up', 195, 522)
+    // Tiles are 256 pixels high now, so one of these two is in a gap. The other shows the map from before the zoom.
+    const old = colourOf(1900, 9).join()
+    const shown = async () =>
+      [await app.colourAt(195, 330), await app.colourAt(195, 586)].filter(c => c.join() === old).length
+    await expect.poll(shown).toBe(1)
+  })
+
+  test('a damaged image is fetched again, not kept', async ({ page, site }) => {
+    site.bucket.damaged = true
+    await page.goto(site.url)
+    await expect(page.locator('#series')).toHaveText('Geen verbinding')
+    site.bucket.damaged = false
+    await page.reload()
+    await new App(page).shows(1900, 9)
+  })
+
   test('a missing pack in a finished level is a gap, also offline', async ({ page, site, context }) => {
     site.bucket.onPack = () => undefined
     site.bucket.complete = [9]
@@ -246,6 +272,8 @@ test.describe('images', () => {
       .filter(line => line.endsWith('tables'))
       .map(line => Number(line.split('/')[0]))
     expect(new Set(levels.slice(0, 16))).toContain(0)
+    const images = site.bucket.images().map(line => Number(line.split('/')[0]))
+    expect(new Set(images), 'only the finest map is fetched').toEqual(new Set([6]))
   })
 
   test('a place that is copied later appears when the app comes back to the front', async ({
@@ -266,7 +294,7 @@ test.describe('images', () => {
     site,
     context,
   }) => {
-    await app.page.waitForTimeout(500)
+    await app.stored(site.bucket.log.length)
     await app.page.close()
     await site.stop()
     const offline = new App(await context.newPage())
@@ -304,6 +332,41 @@ test.describe('images', () => {
       await app.page.waitForTimeout(150)
     }
     await app.shows(1903, 9)
+  })
+
+  test('without a connection a coarser map of the chosen year comes before a sharp one of another', async ({
+    app,
+    site,
+  }) => {
+    const pinch = async (from: number, to: number) => {
+      await app.finger(1, 'down', 195, 422 - from)
+      await app.finger(2, 'down', 195, 422 + from)
+      await app.finger(1, 'move', 195, 422 - to)
+      await app.finger(2, 'move', 195, 422 + to)
+      await app.finger(1, 'up', 195, 422 - to)
+      await app.finger(2, 'up', 195, 422 + to)
+    }
+    await pinch(200, 100)
+    await app.chooseYear(1940)
+    await app.shows(1940, 8)
+    await app.chooseYear(1900)
+    await pinch(100, 200)
+    await app.shows(1900, 9)
+    await site.stop()
+    await app.chooseYear(1940)
+    await app.shows(1940, 8)
+    await expect(app.page.locator('#note')).toContainText('geen verbinding')
+    await site.start()
+  })
+
+  test('far from the last map and without a connection, the label does not name a map', async ({
+    app,
+    site,
+  }) => {
+    await site.stop()
+    for (let i = 0; i < 5; i++) await app.drag([195, 700], [195, 100])
+    await expect(app.page.locator('#series')).toHaveText('Geen verbinding')
+    await site.start()
   })
 
   test('without a connection the old map stays, is named as such, and the new one comes by itself', async ({

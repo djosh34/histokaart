@@ -61,13 +61,15 @@ export function makePack(images: Buffer[], code: (tile: number, service: number)
 }
 
 const EDITION_COUNT = EDITIONS.length
+const imageCode = (tile: number, service: number) =>
+  4 + tile * EDITION_COUNT + EDITIONS.indexOf(editionOf(yearOf(service)))
+const imagesAt = (level: number) =>
+  Array.from({ length: 64 * EDITION_COUNT }, (_, i) => png(colourOf(EDITIONS[i % EDITION_COUNT]!, level)))
 /** Image `tile * 7 + edition` is the tile in that edition. */
-const packFor = remember((level: number) =>
-  makePack(
-    Array.from({ length: 64 * EDITION_COUNT }, (_, i) => png(colourOf(EDITIONS[i % EDITION_COUNT]!, level))),
-    (tile, service) => 4 + tile * EDITION_COUNT + EDITIONS.indexOf(editionOf(yearOf(service))),
-  ),
-)
+const packFor = remember((level: number) => makePack(imagesAt(level), imageCode))
+/** Every other row of tiles has no map. */
+export const stripes = (level: number) =>
+  makePack(imagesAt(level), (tile, service) => ((tile >> 3) % 2 ? 0 : imageCode(tile, service)))
 export const GAPS = makePack([], () => 0)
 
 export class FakeBucket {
@@ -77,6 +79,8 @@ export class FakeBucket {
   onPack: (level: number, pack: Buffer) => Buffer | undefined = (_level, pack) => pack
   /** The levels that the archive says are completely copied. */
   complete: number[] = []
+  /** Sends something else than an image. */
+  damaged = false
   /** Lets a test hold back an image. */
   onImage: (image: { edition: number; column: number; number: number }) => void | Promise<void> = () => {}
   access: Access = {
@@ -110,6 +114,7 @@ export class FakeBucket {
     const object = await this.object(name, first)
     if (!object) return response.writeHead(404).end()
     if (first === undefined) return response.writeHead(200).end(object)
+    if (first && this.damaged) return response.writeHead(206).end('not an image')
     response.writeHead(206).end(object.subarray(first, last! + 1))
   }
 

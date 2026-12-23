@@ -86,6 +86,17 @@ export class App {
     return this.page.evaluate(() => JSON.parse(localStorage.getItem('histokaart')!))
   }
 
+  /** Waits until what was fetched is on the phone. */
+  async stored(files: number) {
+    const count = () =>
+      this.page.evaluate(async () => {
+        const names = (await caches.keys()).filter(name => name.startsWith('histokaart-maps-'))
+        const lists = await Promise.all(names.map(async name => (await caches.open(name)).keys()))
+        return lists.flat().length
+      })
+    await expect.poll(count).toBeGreaterThanOrEqual(files)
+  }
+
   colourAt(x: number, y: number): Promise<Colour> {
     return this.page.evaluate(
       ([x, y]) => {

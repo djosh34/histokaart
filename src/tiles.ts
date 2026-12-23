@@ -1,5 +1,5 @@
 /** Fetches tables and images and keeps them in memory. The map asks what is there and says what it wants. */
-import type { Archive } from './archive.ts'
+import { type Archive, TIMEOUT } from './archive.ts'
 import { BLOCK, columnAt, rowAt, type Sheet } from './catalog.ts'
 import { imageIn, type Pack } from './pack.ts'
 
@@ -11,7 +11,6 @@ export type Place = { year: number; level: number; row: number; column: number }
 type Entry<T> = { value?: T; abort?: AbortController; failures: number; retryAt: number }
 
 const PARALLEL = 12
-const TIMEOUT = 15_000
 /** Decoded images take 256 kB each. A phone screen needs about 40. */
 const KEEP_IMAGES = 300
 /** Tables take about 40 kB each. */
@@ -25,6 +24,7 @@ export class Tiles {
   private images = new Map<string, Entry<ImageBitmap>>()
   private squares = new Map<string, Entry<Sheet[]>>()
   private wanted: Place[] = []
+  private tables: Place[] = []
   private square = ''
   private active = 0
   private retry = 0
@@ -36,11 +36,11 @@ export class Tiles {
   }
 
   /** Which image belongs to a place, or why there is none. Never starts a request. */
-  lookup({ year, level, row, column }: Place): Missing | { state: 'known'; pack: Pack; number: number } {
-    const entry = this.packs.get(`${level}/${packAt(row, column)}`)
+  lookup(place: Place): Missing | { state: 'known'; pack: Pack; number: number } {
+    const entry = this.packs.get(packKey(place))
     if (!entry?.value) return { state: entry?.failures ? 'failed' : 'loading' }
     if (typeof entry.value === 'string') return { state: entry.value }
-    const number = imageIn(entry.value, row, column, year)
+    const number = imageIn(entry.value, place.row, place.column, place.year)
     return number === undefined ? { state: 'gap' } : { state: 'known', pack: entry.value, number }
   }
 
@@ -61,13 +61,16 @@ export class Tiles {
     return this.squares.get(squareAt(x, y))?.value ?? []
   }
 
-  /** Replaces the list of wanted tiles, most important first. Requests nobody wants any more are stopped. */
-  want(places: Place[], x: number, y: number) {
+  /**
+   * Replaces the list of wanted tiles, most important first. Of the places in `tables` it only finds out which image
+   * they have. Requests nobody wants any more are stopped.
+   */
+  want(places: Place[], tables: Place[], x: number, y: number) {
     this.wanted = places
+    this.tables = tables
     this.square = squareAt(x, y)
-    const keep = new Set<string>()
+    const keep = new Set([...places, ...tables].map(packKey))
     for (const place of places) {
-      keep.add(`${place.level}/${packAt(place.row, place.column)}`)
       const known = this.lookup(place)
       if (known.state === 'known') keep.add(imageKey(place, known.number))
     }
@@ -88,26 +91,27 @@ export class Tiles {
 
   private pump() {
     clearTimeout(this.retry)
-    let next = Number.POSITIVE_INFINITY
     const { archive, square } = this
-    if (square) next = this.load(this.squares, square, signal => archive.sheets(square, signal))
+    const again: number[] = []
+    if (square) again.push(this.load(this.squares, square, signal => archive.sheets(square, signal)))
+    for (const place of this.tables) if (this.active < PARALLEL) again.push(this.loadPack(place))
     for (const place of this.wanted) {
       if (this.active >= PARALLEL) return
-      const { level } = place
-      const name = packAt(place.row, place.column)
       const known = this.lookup(place)
-      if (known.state === 'loading' || known.state === 'failed')
-        next = Math.min(
-          next,
-          this.load(this.packs, `${level}/${name}`, signal => archive.pack(level, name, signal)),
-        )
-      else if (known.state === 'known') {
-        const { pack, number } = known
-        const read = (signal: AbortSignal) => archive.image(level, name, pack, number, signal)
-        next = Math.min(next, this.load(this.images, imageKey(place, number), read))
-      }
+      if (known.state === 'loading' || known.state === 'failed') again.push(this.loadPack(place))
+      if (known.state !== 'known') continue
+      const { pack, number } = known
+      const name = packAt(place.row, place.column)
+      const read = (signal: AbortSignal) => archive.image(place.level, name, pack, number, signal)
+      again.push(this.load(this.images, imageKey(place, number), read))
     }
+    const next = Math.min(...again)
     if (next < Number.POSITIVE_INFINITY) this.retry = window.setTimeout(() => this.pump(), next - Date.now())
+  }
+
+  private loadPack(place: Place): number {
+    const name = packAt(place.row, place.column)
+    return this.load(this.packs, packKey(place), signal => this.archive.pack(place.level, name, signal))
   }
 
   /** Starts a request unless it is done, running or waiting for its retry. Returns when to look again. */
@@ -166,6 +170,6 @@ function trim<T>(cache: Map<string, Entry<T>>, limit: number, drop?: (value: T) 
 }
 
 const packAt = (row: number, column: number) => `${Math.floor(row / BLOCK)}-${Math.floor(column / BLOCK)}`
-const imageKey = ({ level, row, column }: Place, number: number) =>
-  `${level}/${packAt(row, column)}/${number}`
+const packKey = ({ level, row, column }: Place) => `${level}/${packAt(row, column)}`
+const imageKey = (place: Place, number: number) => `${packKey(place)}/${number}`
 const squareAt = (x: number, y: number) => packAt(rowAt(y, SHEET_LEVEL), columnAt(x, SHEET_LEVEL))

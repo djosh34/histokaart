@@ -9,22 +9,35 @@ const PER_CACHE = 3000
 type Shelves = { number: number; size: number; newer: Cache; older: Cache }
 let shelves: Promise<Shelves | undefined> | undefined
 
-/** A file from the phone, or from `read` when it is not there yet. */
-export async function kept(
+/**
+ * What `use` makes of a file from the phone, or from `read` when it is not there yet. A file is only stored after
+ * `use` accepted it, and a stored file that turns out to be damaged is fetched again.
+ */
+export async function kept<T>(
   name: string,
   read: () => Promise<ArrayBuffer | undefined>,
-): Promise<ArrayBuffer | undefined> {
+  use: (file: ArrayBuffer) => T | Promise<T>,
+): Promise<T | undefined> {
   shelves ??= open().catch(() => undefined)
   const now = await shelves
-  if (!now) return read()
   const address = `maps/${name}`
-  const newer = await now.newer.match(address)
-  if (newer) return newer.arrayBuffer()
-  const older = await now.older.match(address)
-  const file = older ? await older.arrayBuffer() : await read()
+  const newer = await now?.newer.match(address)
+  const stored = newer ?? (await now?.older.match(address))
+  let file = await stored?.arrayBuffer()
+  let value: T | undefined
+  try {
+    if (file) value = await use(file)
+  } catch {
+    file = undefined
+  }
+  if (!file) {
+    file = await read()
+    if (!file) return
+    value = await use(file)
+  } else if (newer) return value
   // Storing may fail when the phone is full. The map works without it.
-  if (file) store(now, address, file).catch(() => {})
-  return file
+  if (now) store(now, address, file).catch(() => {})
+  return value
 }
 
 async function open(): Promise<Shelves> {

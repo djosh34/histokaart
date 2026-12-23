@@ -10,5 +10,11 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: 'list',
   use: { ...devices['iPhone 15'], viewport: { width: 390, height: 844 }, trace: 'retain-on-failure' },
-  projects: [{ name: 'webkit', use: { browserName: 'webkit' } }],
+  projects: [
+    {
+      name: 'webkit',
+      // One drawing thread per browser. The default is one per core, and then the browsers starve each other.
+      use: { browserName: 'webkit', launchOptions: { env: { ...process.env, LP_NUM_THREADS: '1' } } },
+    },
+  ],
 })

@@ -103,17 +103,6 @@ export function mountMap(
     return best
   }
 
-  /**
-   * Where the archive has no copy yet, or the bucket cannot be reached, a coarser map stands in. Ask for all of them at
-   * once: one level at a time would take a round trip each. They cover more ground, so there are few.
-   */
-  function withFallbacks(place: Place): Place[] {
-    const list = [place]
-    if (['absent', 'failed'].includes(tiles.find(place).state))
-      for (let above = place; above.level > 0; list.push(above)) above = parent(above)
-    return list
-  }
-
   function progress(places: Place[]): { state: Found['state']; ready: number } {
     const count = { loading: 0, failed: 0, gap: 0, absent: 0, ready: 0 }
     for (const place of places) count[tiles.find(bestLevel(place)).state]++
@@ -126,7 +115,21 @@ export function mountMap(
     fetching = 0
     fetchedYear = state.year
     const { places, around } = cells(state.year)
-    tiles.want([...places, ...around].flatMap(withFallbacks), state.x, state.y)
+    const wanted: Place[] = []
+    const tables: Place[] = []
+    for (const place of [...places, ...around]) {
+      // Where the archive has no copy yet, or the bucket cannot be reached, a coarser map stands in. The tables of all
+      // coarser levels come at once, because one level at a time would take a round trip each. The image comes only
+      // from the finest level that has one.
+      let best = place
+      while (best.level > 0 && ['absent', 'failed'].includes(tiles.find(best).state)) {
+        if (tiles.find(best).state === 'failed') wanted.push(best)
+        best = parent(best)
+      }
+      wanted.push(best)
+      if (best !== place) for (let above = place; above.level > 0; tables.push(above)) above = parent(above)
+    }
+    tiles.want(wanted, tables, state.x, state.y)
   }
 
   /** While the map moves this runs a few times a second, and not at all during a fast flick. */
@@ -162,24 +165,26 @@ export function mountMap(
     const next = cells(state.year)
     const arriving = progress(next.places)
     if (shownYear !== state.year) {
-      const settled = arriving.state !== 'loading' && (arriving.ready || arriving.state !== 'failed')
+      const settled =
+        arriving.state !== 'loading' && (arriving.state !== 'failed' || next.places.some(canDraw))
       const waitedLong = arriving.ready && performance.now() - selected.since > PATIENCE
-      const nothingToKeep = !progress(cells(shownYear).places).ready && !complete.some(isReady)
-      if (settled || waitedLong || nothingToKeep) shownYear = state.year
+      const old = cells(shownYear).places
+      if (settled || waitedLong || !(old.some(canDraw) || complete.some(isOnScreen))) shownYear = state.year
     }
 
     const { places } = shownYear === state.year ? next : cells(shownYear)
     if (!['loading', 'failed'].includes(progress(places).state)) complete = places
-    // While tiles are missing, the last complete picture lies underneath, larger or smaller than it was.
-    const under = complete !== places && complete[0]?.year === shownYear ? complete.filter(isReady) : []
-    const ready = places.filter(isReady)
+    const missing = places.filter(place => !['ready', 'gap'].includes(tiles.find(bestLevel(place)).state))
+    // The last complete picture, larger or smaller than it was, fills in until the tiles arrive.
+    const under = complete[0]?.year === shownYear ? complete.filter(isOnScreen) : []
     drawGrid()
-    const coarser = places.filter(place => !isReady(place)).map(drawCoarser)
-    for (const place of [...under, ...ready]) drawPlace(place)
+    for (const place of missing) drawTile(coarserOf(place), place)
+    if (missing.length) drawInside(missing, under)
+    for (const place of places) drawTile(bestLevel(place), place)
 
-    const visible = [...ready, ...under, ...coarser].some(Boolean)
+    const visible = places.some(canDraw) || under.length > 0
     const middle = places[0]!
-    const level = isReady(middle) ? bestLevel(middle).level : (coarser[0] ?? next.level)
+    const level = (isReady(middle) ? bestLevel(middle) : coarserOf(middle))?.level ?? next.level
     const sheet = sheetAt(tiles.sheets(state.x, state.y), state.year, level, state.x, state.y)
     onShown({ year: shownYear, level, sheet, visible, state: arriving.state })
     // What arrived or failed can call for images or coarser levels that were unknown at the last request.
@@ -187,34 +192,57 @@ export function mountMap(
   }
 
   const isReady = (place: Place) => tiles.find(bestLevel(place)).state === 'ready'
+  const canDraw = (place: Place) => isReady(place) || coarserOf(place) !== undefined
 
-  function drawPlace(place: Place) {
-    const best = bestLevel(place)
-    const found = tiles.find(best)
-    if (found.state === 'ready') drawPart(found.image, best.level, place)
-  }
-
-  /** Fills a missing tile from the nearest coarser image in memory. Returns its level. A gap in the source stays a gap. */
-  function drawCoarser(place: Place): number | undefined {
+  /** The nearest coarser tile in memory. A gap in the source has none: it stays a gap. */
+  function coarserOf(place: Place): Place | undefined {
     let above = bestLevel(place)
     if (tiles.find(above).state === 'gap') return
     while (above.level > 0 && tiles.find(above).state !== 'ready') above = parent(above)
-    const found = tiles.find(above)
-    if (found.state !== 'ready') return
-    drawPart(found.image, above.level, place)
-    return above.level
+    return tiles.find(above).state === 'ready' ? above : undefined
   }
 
-  /** Draws the part of an image from `imageLevel` that covers `place`. */
-  function drawPart(image: ImageBitmap, imageLevel: number, place: Place) {
-    const parts = 2 ** (place.level - imageLevel)
-    const size = image.width / parts
-    // Whole device pixels on shared edges, so that no seam shows between tiles.
-    const [left, right] = [screenX(place.column, place.level), screenX(place.column + 1, place.level)]
-    const [top, bottom] = [screenY(place.row, place.level), screenY(place.row + 1, place.level)]
-    const [sx, sy] = [(place.column % parts) * size, (place.row % parts) * size]
-    context.drawImage(image, sx, sy, size, size, left, top, right - left, bottom - top)
+  function isOnScreen(place: Place): boolean {
+    const [left, top, right, bottom] = edges(place)
+    return isReady(place) && left < canvas.width && top < canvas.height && right > 0 && bottom > 0
   }
+
+  /** Draws `picture` only where `places` are. */
+  function drawInside(places: Place[], picture: Place[]) {
+    context.save()
+    context.beginPath()
+    for (const place of places) {
+      const [left, top, right, bottom] = edges(place)
+      context.rect(left, top, right - left, bottom - top)
+    }
+    context.clip()
+    for (const place of picture) drawTile(bestLevel(place), place)
+    context.restore()
+  }
+
+  /** Draws the part of an image that covers `place`. The image can come from a coarser level. */
+  function drawTile(source: Place | undefined, place: Place) {
+    if (!source) return
+    const found = tiles.find(source)
+    if (found.state !== 'ready') return
+    const parts = 2 ** (place.level - source.level)
+    const size = found.image.width / parts
+    const [left, top, right, bottom] = edges(place)
+    const [sx, sy] = [(place.column % parts) * size, (place.row % parts) * size]
+    context.drawImage(found.image, sx, sy, size, size, left, top, right - left, bottom - top)
+  }
+
+  /** Where a tile lies, in whole device pixels. Neighbours share an edge, so no seam shows between them. */
+  const edges = ({
+    level,
+    row,
+    column,
+  }: Place): [left: number, top: number, right: number, bottom: number] => [
+    screenX(column, level),
+    screenY(row, level),
+    screenX(column + 1, level),
+    screenY(row + 1, level),
+  ]
 
   const screenX = (column: number, level: number) =>
     Math.round((width / 2 + (column - columnAt(state.x, level)) * TILE * 2 ** (state.zoom - level)) * density)
