@@ -141,7 +141,9 @@ class Bucket:
                     b2 = self.b2 = self.b2 or B2()
                 return work(b2)
             except (Stop, OSError, http.client.HTTPException, ValueError) as error:
-                print(f'B2 retry after {type(error).__name__}', flush=True)
+                # The text of a Stop is safe to show. Others can hold private URLs.
+                reason = error if isinstance(error, Stop) else type(error).__name__
+                print(f'B2 retry after {reason}', flush=True)
                 with self.lock:
                     if self.b2 is b2:
                         self.b2 = None
