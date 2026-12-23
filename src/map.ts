@@ -31,6 +31,7 @@ export type Shown = {
 
 /** The map of one year at one level. There is never more than one on screen, apart from a fade between two. */
 type Layer = { year: number; level: number }
+type Point = { x: number; y: number }
 
 /** Five levels past the finest image. Those are blurry, not blocked. */
 const MAX_ZOOM = 16
@@ -46,8 +47,10 @@ const OUT = 3
 const FADE = 160
 /** Another map comes on screen when the choice has not changed for this long. Passing by a map does not show it. */
 const REST = 100
+/** While the map moves, the request is for where it will be after this long. */
+const LEAD = 300
 /** What loads within this time needs no words. */
-const PATIENCE = 400
+const PATIENCE = 600
 /** Years to preload around the chosen one, nearest first. Many of them share their images. */
 const NEARBY = [1, -1, 2, -2, 3, -3, 5, -5, 10, -10, 20, -20]
 const PAPER = '#cfd4c6'
@@ -66,6 +69,8 @@ export function mountMap(
   let density = 1
   let frame = 0
   let fetching = 0
+  /** Metres per millisecond, and when that was. */
+  let speed = { x: 0, y: 0, time: Number.NEGATIVE_INFINITY }
   let timer = 0
   /** The map on screen, and where the last frame showed it. */
   let shown: Layer | undefined
@@ -95,7 +100,22 @@ export function mountMap(
 
   function pan(dx: number, dy: number) {
     const scale = metresPerPixel(state.zoom)
+    const time = performance.now()
+    const elapsed = Math.max(4, time - speed.time)
+    // Smooth, because the steps of a finger are uneven.
+    const old = elapsed < REST ? 0.6 : 0
+    speed = {
+      x: old * speed.x - ((1 - old) * dx * scale) / elapsed,
+      y: old * speed.y + ((1 - old) * dy * scale) / elapsed,
+      time,
+    }
     move(state.x - dx * scale, state.y + dy * scale)
+  }
+
+  /** Where the middle of the screen will be in a moment. */
+  function ahead(): Point {
+    const lead = performance.now() - speed.time < REST ? LEAD : 0
+    return { x: state.x + speed.x * lead, y: state.y + speed.y * lead }
   }
 
   /** Keeps the place under (x, y) where it is. */
@@ -120,10 +140,10 @@ export function mountMap(
     fetchSoon()
   }
 
-  /** The tiles on screen at a zoom, middle first, with an edge of so many tiles around them. */
-  function cells(year: number, zoom = state.zoom, level = levelFor(zoom), edge = 0): Place[] {
-    const column = columnAt(state.x, level)
-    const row = rowAt(state.y, level)
+  /** The tiles on screen at a zoom, middle first, with an edge of so many tiles around them. `at` is the middle. */
+  function cells(year: number, zoom: number, level: number, edge = 0, at: Point = state): Place[] {
+    const column = columnAt(at.x, level)
+    const row = rowAt(at.y, level)
     const size = TILE * 2 ** (zoom - level)
     const ring = edge * Math.min(1, TILE / size)
     const [wide, high] = [width / 2 / size + ring, height / 2 / size + ring]
@@ -161,15 +181,17 @@ export function mountMap(
     const wanted = levels()
     const level = wanted.at(-1)!
     fetched = { year, level }
+    const next = ahead()
     const out = Array.from({ length: Math.min(OUT, level) }, (_, i) =>
-      cells(year, zoom - i - 1, level - i - 1),
+      cells(year, zoom - i - 1, level - i - 1, 0, next),
     )
     tiles.want(
-      wanted.flatMap(level => cells(year, zoom, level)),
-      [...cells(year, zoom, level, EDGE.ready), ...out.flat()],
+      // What comes on screen goes first. What is there now may be gone when it arrives.
+      [next, state].flatMap(at => wanted.flatMap(level => cells(year, zoom, level, 0, at))),
+      [...cells(year, zoom, level, EDGE.ready, next), ...out.flat()],
       nextViews(level),
-      state.x,
-      state.y,
+      next.x,
+      next.y,
     )
   }
 
@@ -184,20 +206,14 @@ export function mountMap(
     return views.flat()
   }
 
-  /** While the map moves this runs a few times a second, and not at all during a fast flick. */
+  /** While the map moves this runs some ten times a second. */
   function fetchSoon() {
-    if (fetching) return
-    const from = { ...state }
-    fetching = window.setTimeout(() => {
-      fetching = 0
-      const travelled = Math.hypot(state.x - from.x, state.y - from.y) / metresPerPixel(state.zoom)
-      if (travelled > 600) fetchSoon()
-      else fetchNow()
-    }, 120)
+    fetching ||= window.setTimeout(fetchNow, REST)
   }
 
   /** The year or the view is final for now, so get what is missing. */
   function commit() {
+    speed.time = Number.NEGATIVE_INFINITY
     fetchNow()
     redraw()
   }
@@ -242,7 +258,7 @@ export function mountMap(
     if ((isWaiting && !isLost) || now - goalSince < REST)
       timer = window.setTimeout(redraw, isLong ? PATIENCE : REST)
     const hasFailed = list.some(layer => statesOf(layer).has('failed'))
-    name(hasFailed ? 'failed' : isLong ? 'loading' : undefined)
+    name(hasFailed, isLong)
     // What arrived or failed can call for images or coarser levels that were unknown at the last request.
     if ((isLoading || isLost || !isSame(wanted, fetched)) && now - goalSince >= REST) fetchSoon()
   }
@@ -309,20 +325,22 @@ export function mountMap(
     context.globalAlpha = 1
   }
 
-  /** Tells which map is in the middle of the screen. `problem` is what holds up the chosen one. */
-  function name(problem?: 'loading' | 'failed') {
+  /** Tells which map is in the middle of the screen, and when the wait for it or for another one gets long. */
+  function name(hasFailed: boolean, isLong: boolean) {
     const { year, level } = shown!
     const places = cells(year, state.zoom, level)
     const middle = tiles.find(places[0]!).state
     const sheets = tiles.sheets(state.x, state.y)
     // For a short while the label keeps what it says.
-    if ((middle === 'loading' || !sheets) && !problem) return
+    if ((middle === 'loading' || !sheets) && !hasFailed && !isLong) return
     const sheetIn = (when: number) => sheetAt(sheets ?? [], when, level, state.x, state.y)
     const sheetYear = indexYear(year, level, when => tiles.firstYear({ ...places[0]!, year: when }))
     // The index has holes, so it may know the sheet only from a later year on.
     const sheet = sheetIn(sheetYear) ?? sheetIn(year)
     const visible = places.some(place => tiles.find(place).state === 'ready')
-    onShown({ year, level, sheet, sheetYear, visible, state: problem ?? middle })
+    const isLoading = isLong && (middle === 'loading' || !isSame(shown!, goal))
+    const progress = hasFailed ? 'failed' : isLoading ? 'loading' : middle
+    onShown({ year, level, sheet, sheetYear, visible, state: progress })
   }
 
   function drawTile(place: Place) {
