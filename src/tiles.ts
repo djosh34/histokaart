@@ -1,6 +1,6 @@
 /** Fetches tables and images, and keeps in memory what the screen needs. The map says what it wants, now and later. */
 import { type Archive, decode, TIMEOUT } from './archive.ts'
-import { BLOCK, columnAt, rowAt, type Sheet } from './catalog.ts'
+import { BLOCK, columnAt, metresPerPixel, rowAt, type Sheet, TILE } from './catalog.ts'
 import { firstYearOf, imageIn, type Pack } from './pack.ts'
 import { isStored } from './store.ts'
 
@@ -48,7 +48,8 @@ export class Tiles {
   private screen: Place[] = []
   private edge: Place[] = []
   private later: Place[] = []
-  private square = ''
+  /** Where to get the sheets: around the middle of the screen, and then the squares next to it. */
+  private areas: string[] = []
   private calmAt = 0
   private running = new Set<Run>()
   private timer = 0
@@ -96,9 +97,9 @@ export class Tiles {
     return firstYearOf(pack, row, column, year)
   }
 
-  /** The sheets around a place, as far as they are known. */
-  sheets(x: number, y: number): Sheet[] {
-    return this.squares.get(squareAt(x, y))?.value ?? []
+  /** The sheets around a place. Undefined until they are here. */
+  sheets(x: number, y: number): Sheet[] | undefined {
+    return this.squares.get(squareAt(x, y))?.value
   }
 
   /**
@@ -109,7 +110,7 @@ export class Tiles {
     this.screen = screen
     this.edge = edge
     this.later = later
-    this.square = squareAt(x, y)
+    this.areas = squaresAround(x, y)
     this.calmAt = Math.max(this.calmAt, Date.now() + CALM)
     this.dropPacks()
     this.pump()
@@ -131,12 +132,10 @@ export class Tiles {
     const now = Date.now()
     const due: number[] = []
     if (this.isLoading(this.screen)) this.cancelStale(due)
-    if (this.show(this.screen, PARALLEL, due))
-      due.push(
-        this.load(this.squares, this.square, PARALLEL, signal => this.archive.sheets(this.square, signal)),
-      )
+    if (this.show(this.screen, PARALLEL, due)) this.loadSheets(this.areas.slice(0, 1), PARALLEL, due)
     // The rest starts when the screen is there. On a slow connection it would only take bandwidth away.
     if (!this.isLoading(this.screen)) {
+      this.loadSheets(this.areas, PARALLEL_LATER, due)
       this.show(this.edge, PARALLEL_LATER, due)
       // Without a connection there is nothing to preload.
       if (this.isDone([...this.screen, ...this.edge])) {
@@ -172,6 +171,11 @@ export class Tiles {
       if (Date.now() - since > STALE) abort.abort()
       else due.push(since + STALE + 1)
     }
+  }
+
+  private loadSheets(areas: string[], limit: number, due: number[]) {
+    for (const area of areas)
+      due.push(this.load(this.squares, area, limit, signal => this.archive.sheets(area, signal)))
   }
 
   private preload(due: number[]) {
@@ -359,3 +363,9 @@ const task = (): Task => ({ busy: false, failures: 0, retryAt: 0 })
 const blockAt = (row: number, column: number) => `${Math.floor(row / BLOCK)}-${Math.floor(column / BLOCK)}`
 const nameOf = ({ level, row, column }: Place) => `${level}/${blockAt(row, column)}`
 const squareAt = (x: number, y: number) => blockAt(rowAt(y, SHEET_LEVEL), columnAt(x, SHEET_LEVEL))
+/** The square at a place and those that are at most half a square away. */
+const squaresAround = (x: number, y: number) => {
+  const half = (BLOCK * TILE * metresPerPixel(SHEET_LEVEL)) / 2
+  const steps = [0, -half, half]
+  return [...new Set(steps.flatMap(dy => steps.map(dx => squareAt(x + dx, y + dy))))]
+}

@@ -52,14 +52,12 @@ const NOTHING: Record<Shown['state'], string> = {
   absent: 'Nog niet in het archief',
 }
 
-/** Names the map of the selected year at once. One short line says whether it is there, so the label stays put. */
+/** Names the map on screen. A short addition says when the chosen one is not there yet. */
 function describe({ year, level, sheet, sheetYear, visible, state: progress }: Shown) {
-  setText('series', visible ? (sheet ? seriesOf(sheet) : seriesFor(state.year, level)) : NOTHING[progress])
-  const date = sheet ? dateOf(sheet, sheetYear) : ''
-  const old = year === state.year ? '' : `, nog ${year}`
-  let note = date
-  if (progress === 'loading') note = `${date || state.year} laadt${old || '…'}`
-  if (progress === 'failed') note = old || !date ? `geen verbinding${old}` : `${date}, geen verbinding`
+  setText('series', visible ? (sheet ? seriesOf(sheet) : seriesFor(year, level)) : NOTHING[progress])
+  const coming = year === state.year ? 'laadt…' : `${state.year} laadt…`
+  const addition = { loading: coming, failed: 'geen verbinding' }[progress as string]
+  const note = [sheet && dateOf(sheet, sheetYear), addition].filter(Boolean).join(', ')
   setText('note', visible ? note : '')
 }
 function setText(id: string, text: string) {
