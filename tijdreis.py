@@ -142,6 +142,8 @@ class Bucket:
                     b2 = self.b2 = self.b2 or B2()
                 return work(b2)
             except (Stop, OSError, http.client.HTTPException, ValueError) as error:
+                if str(error).endswith('HTTP 403'):
+                    raise   # a storage cap or a lost permission, which no restart can fix
                 # The text of a Stop is safe to show. Others can hold private URLs.
                 reason = error if isinstance(error, Stop) else type(error).__name__
                 print(f'B2 retry after {reason}', flush=True)
@@ -256,7 +258,7 @@ def wanted(progress, z):
     A tile is wanted when its parent, or a neighbour of that parent, holds a map. Blank sea and
     foreign land around the maps would otherwise take most of the requests. Some services lack a
     level, such as 0 and 1 for 1924, and the most detailed series starts at level 9. So up to that
-    level a map in one service counts for all of them. Below it a map two levels up counts too.
+    level a map in one service counts for all of them. From there on a map two levels up counts too.
     """
     everything = (1 << len(SERVICES)) - 1
     if z == 0:
@@ -267,12 +269,25 @@ def wanted(progress, z):
         for r in range(2 * row - 2, 2 * row + 4):
             for c in range(2 * col - 2, 2 * col + 4):
                 want[r, c] = want.get((r, c), 0) | bits
-    if z > SHARED_LEVELS:
+    if z >= SHARED_LEVELS:
         for row, col, bits in maps(progress, z - 2):
+            bits = everything if z == SHARED_LEVELS else bits
             for r in range(4 * row, 4 * row + 4):
                 for c in range(4 * col, 4 * col + 4):
                     want[r, c] = want.get((r, c), 0) | bits
     return want
+
+
+def verify(progress, z, want):
+    """Stop if a level lacks packs or tiles that the current rule wants."""
+    missing = {(r >> 3, c >> 3) for r, c in want} - progress.done(z)
+    require(not missing, f'Level {z} misses {len(missing)} packs')
+    for row, col, codes in progress.level(z):
+        for t in range(64):
+            bits = want.get((row * 8 + t // 8, col * 8 + t % 8), 0)
+            part = codes[t * len(SERVICES):(t + 1) * len(SERVICES)]
+            require(not any(bits >> s & 1 and code == SKIPPED for s, code in enumerate(part)),
+                    f'{pack_name(z, row, col)} lacks tiles that it should have')
 
 
 def distance(z, row, col):
@@ -384,6 +399,7 @@ class Copy:
                 for future in futures:
                     future.cancel()
                 raise
+        verify(self.progress, z, want)
         if todo or z == LEVELS[-1]:   # a restart must not shorten the list
             data = encode(dict(levels=list(range(z + 1))))
             self.bucket.retry(lambda b2: b2.put(COMPLETE, data, hashlib.sha1(data).hexdigest()))
@@ -472,8 +488,7 @@ def check(esri, bucket, progress, samples=1000):
     counts, copied, skipped, gaps = [], [], [], []
     for z in LEVELS:
         want = wanted(progress, z)
-        missing = {(r >> 3, c >> 3) for r, c in want} - progress.done(z)
-        require(not missing, f'Level {z} misses {len(missing)} packs')
+        verify(progress, z, want)
         for _ in range(samples):   # anywhere from the North Sea to Germany
             s, row, col = random.randrange(len(SERVICES)), *(
                 int(random.uniform(low, high) / SIZE0 * 2 ** z)
@@ -483,11 +498,6 @@ def check(esri, bucket, progress, samples=1000):
         total, tables = [Counter() for _ in SERVICES], {}
         for row, col, codes in progress.level(z):
             tables[row, col] = codes
-            for t in range(64):
-                bits = want.get((row * 8 + t // 8, col * 8 + t % 8), 0)
-                part = codes[t * len(SERVICES):(t + 1) * len(SERVICES)]
-                require(not any(bits >> s & 1 and code == SKIPPED for s, code in enumerate(part)),
-                        f'{pack_name(z, row, col)} lacks tiles that it should have')
             for i, code in enumerate(codes):
                 total[i % len(SERVICES)][min(code, IMAGE)] += 1
             for i in random.sample(range(len(codes)), 40):

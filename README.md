@@ -9,7 +9,7 @@ Esri has 185 services for the 212 years. The copier asks for at most 300 tiles p
 Three rules keep the number of requests down:
 
 - Esri stores tiles in bundles of 128 by 128, and the `ETag` of a tile is that of its bundle. Services with the same `ETag` get one request. The copier keeps comparing a small sample of them.
-- A tile is requested when the tile above it, or one of that tile's neighbours, holds a map. Up to level 9 a map in any year counts for all years. Below that, a map two levels up counts too. The others get code 1.
+- A tile is requested when the tile above it, or one of that tile's neighbours, holds a map. Up to level 9 a map in any year counts for all years. From there on, a map two levels up counts too. The others get code 1.
 - Identical images in a pack are stored once. The two blank tiles are not stored at all.
 
 ### Format
@@ -41,7 +41,7 @@ sudo systemd-run --collect --unit=histokaart-tijdreis --uid="$(id -un)" -p Worki
   /usr/bin/python3 -B -u tijdreis.py
 ```
 
-The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or B2 does not answer. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Add `--check` when the copy is complete. It compares B2 with the tables, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest.
+The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or B2 does not answer, or when Esri replaces a bundle during the copy. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Add `--check` when the copy is complete. It compares B2 with the tables, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest.
 
 The copier stops at 500 GB in the bucket. At $6.95 per TB per 30 days that is $3.59 for 31 days before taxes, under the US$4 limit. Reads are free up to three times the stored size.
 
@@ -60,6 +60,6 @@ sudo systemd-run --wait --pipe --uid="$(id -un)" -d \
 
 Preflight checks the private bucket, its versions, the initial manifest and the feeds. It reads back any initial files it has not verified yet. Append `--copy` to transfer or resume. After an interrupted upload, the next run checks B2 before writing again. A partial PDOK download restarts that ZIP. A completed download stays on disk until all its parts pass SHA-256 read-back.
 
-Keep `~/.local/share/histokaart/pdok-2023-2026/` private and preserve `progress.json`. Allow 6 GB for one ZIP plus space for the checkpoint. The uploader reserves each ZIP and B2 read before requesting it. It stops at 60 GB of ZIP requests, 100 GB of B2 reads or 100 GB stored under `sources/`, including previous versions. The tile copier guards the monthly limit for the whole bucket. It refuses duplicate versions and unfinished large files. At $6.95/TB per 30 days and $0.01/GB downloaded, those B2 limits cost at most $1.72 for 31 days before taxes, without free allowances. This is a batch limit, not a provider billing cap.
+Keep `~/.local/share/histokaart/pdok-2023-2026/` private and preserve `progress.json`. Allow 6 GB for one ZIP plus space for the checkpoint. The uploader reserves each ZIP and B2 read before requesting it. It stops at 60 GB of ZIP requests, 100 GB of B2 reads or 100 GB stored under `sources/`, including previous versions. It refuses duplicate versions and unfinished large files. At $6.95/TB per 30 days and $0.01/GB downloaded, those B2 limits cost at most $1.72 for 31 days before taxes, without free allowances. This is a batch limit, not a provider billing cap. The tile copier guards the monthly limit for the whole bucket.
 
 In B2, `sources/manifests/nl-topraster-2023-2026-v1.json` lists the ZIPs. Concatenate each package's `parts` in order, prefixing each hash with `sources/sha256/`. Check the package `sha256` before opening the ZIP. Each sheet entry identifies a GeoTIFF by its original member path, ZIP header offset and uncompressed SHA-256. TOP250 uses the sheet index in the linked initial manifest. Use the embedded georeferencing and sheet evidence, not the package year, for local lookups.

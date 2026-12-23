@@ -95,10 +95,10 @@ class Copy(unittest.TestCase):
 
     def test_missing_level_does_not_hide_deeper_maps(self):
         tile = self.esri.tile
-        for shared, hole in (2, 0), (0, 1):
-            self.path = self.path.with_name(f'{shared}.db')
+        for shared, hole, lacking in (2, 0, {2}), (0, 1, {2}), (2, 1, {0, 1, 2}):
+            self.path = self.path.with_name(f'{shared}-{hole}.db')
             self.bucket = Bucket()
-            blank = lambda s, z, *p: CLEAR if (s, z) == (2, hole) else tile(s, z, *p)
+            blank = lambda s, z, *p: CLEAR if z == hole and s in lacking else tile(s, z, *p)
             with patch.object(t, 'SHARED_LEVELS', shared), patch.object(self.esri, 'tile', blank):
                 self.run_copy()
             self.assertEqual(self.lookup(2, 2, 146, 146), tile(2, 2, 146, 146))
@@ -108,6 +108,10 @@ class Copy(unittest.TestCase):
             self.run_copy()
         with self.assertRaisesRegex(t.Stop, 'lacks tiles'):
             t.check(self.esri, self.bucket, self.progress, samples=5)
+        self.bucket.levels.clear()
+        with self.assertRaisesRegex(t.Stop, 'lacks tiles'):
+            self.run_copy()
+        self.assertEqual(self.bucket.levels, [])   # the app must not see such a level as finished
 
     def test_services_without_a_map_are_skipped(self):
         with patch.object(t, 'SHARED_LEVELS', 0):
@@ -251,6 +255,11 @@ class Requests(unittest.TestCase):
             work = lambda b2: b2 if b2 == 'new' else (_ for _ in ()).throw(t.Stop('B2 HTTP 401'))
             self.assertEqual(t.Bucket().retry(work), 'new')
         self.assertEqual(login.call_count, 3)
+
+    def test_b2_refusal_is_final(self):
+        with patch.object(t, 'B2'), self.assertRaisesRegex(t.Stop, '403') as refusal:
+            t.Bucket().retry(lambda b2: t.require(False, 'upload HTTP 403'))
+        self.assertNotIsInstance(refusal.exception, t.Retry)
 
 
 if __name__ == '__main__':
