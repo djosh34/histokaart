@@ -26,7 +26,7 @@ The app is a folder of static files. There is no server. The page reads the buck
 
 A pack starts with tables that say which image each of its 64 tiles shows in every year. After that the app reads ranges of bytes, each with several images that lie close together. Nothing changes under its name, so the phone fetches it once.
 
-The app loads in stages. First the screen, then a coarse map of the surroundings and one tile around the screen. When those are there and the map is at rest, it preloads to the phone: three tiles around, one level out, the next level in, and ten nearby years.
+The app loads in stages. First the screen, then a coarse map of the surroundings and one tile around the screen. When those are there and the map is at rest, it preloads to the phone: three tiles around, one level out, the next level in, and twelve nearby years.
 
 Nothing in the app runs on a third-party package. The icons in `public/` are drawn from `icon.svg`.
 

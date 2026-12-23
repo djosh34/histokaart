@@ -35,7 +35,7 @@ const COVERED = 130
 /** Tiles around the screen that are ready to draw, and those that only go to the phone. */
 const EDGE = { ready: 1, later: 3 }
 /** Years to preload around the chosen one, nearest first. Many of them share their images. */
-const NEARBY = [1, -1, 2, -2, 3, -3, 5, -5, 10, -10]
+const NEARBY = [1, -1, 2, -2, 3, -3, 5, -5, 10, -10, 20, -20]
 const PAPER = '#cfd4c6'
 const LINE = '#f8fffd'
 

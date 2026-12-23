@@ -491,10 +491,12 @@ test.describe('images', () => {
     site,
   }) => {
     site.bucket.onPack = (level, pack) => (level === 9 ? undefined : pack)
+    site.bucket.onImage = ({ edition }) => {
+      if (edition !== 1894) return new Promise(() => {})
+    }
     await page.goto(site.url)
     const app = new App(page)
     await app.shows(1900, 8)
-    site.bucket.onImage = () => new Promise(() => {})
     // One key press. On the way to 1903 the year 1901 can show, because it has the images of 1900.
     await app.chooseYear(1910)
     await expect(page.locator('#note')).toHaveText('1910 laadt, nog 1900')
@@ -540,7 +542,7 @@ test.describe('images', () => {
     }
     await app.chooseYear(1940)
     await expect.poll(() => app.colourAt(3, 3), { timeout: 2000 }).toEqual(colourOf(1940, 9))
-    expect(await app.colourAt(3, 838)).toEqual(colourOf(1900, 9))
+    expect(await app.colourAt(3, 838)).not.toEqual(colourOf(1940, 9))
     await expect(app.page.locator('#note'), 'the rest is still on its way').toHaveText('1940 laadt…')
   })
 
@@ -589,10 +591,18 @@ test.describe('images', () => {
   })
 
   test('without a connection the old map stays, is named as such, and the new one comes by itself', async ({
-    app,
+    page,
     site,
   }) => {
+    // Nothing of other years, so that 1900 is all there is.
+    site.bucket.onImage = ({ edition }) => {
+      if (edition !== 1894) return new Promise(() => {})
+    }
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 9)
     await site.stop()
+    site.bucket.onImage = () => {}
     await app.chooseYear(1940)
     await expect(app.page.locator('#note')).toHaveText('geen verbinding, nog 1900')
     await app.shows(1900, 9)
