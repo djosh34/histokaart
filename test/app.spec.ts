@@ -288,6 +288,38 @@ test.describe('images', () => {
     expect(new Set(images), 'the finest map, and level 5 for zooming out').toEqual(new Set([6, 5]))
   })
 
+  test('in a half-copied level, copied places are sharp and the others show the sharpest lower level', async ({
+    page,
+    site,
+  }) => {
+    // The middle of the screen lies on the edge of two packs. At level 9 only the right one is there.
+    const [left, right] = ['-2355', '-2356']
+    const x = 121_700 + (2356 * 8 - columnAt(121_700, 9)) * 256 * SCALE
+    await page.addInitScript(x => {
+      localStorage.setItem('histokaart', JSON.stringify({ year: 1900, x, y: 487_400, zoom: 9 }))
+    }, x)
+    site.bucket.complete = [0, 1, 2, 3, 4, 5, 6, 7]
+    site.bucket.onPack = (level, pack, name) =>
+      (level === 9 && !name.endsWith(right)) || level === 8 ? undefined : pack
+    await page.goto(site.url)
+    const app = new App(page)
+    for (const y of [200, 600]) {
+      await expect.poll(() => app.colourAt(215, y)).toEqual(colourOf(1900, 9))
+      await expect.poll(() => app.colourAt(175, y)).toEqual(colourOf(1900, 7))
+    }
+
+    // The missing half is copied while the app is closed.
+    await page.close()
+    expect(site.bucket.log.filter(line => line.includes(left))).not.toEqual([])
+    site.bucket.onPack = (_level, pack) => pack
+    const later = new App(await page.context().newPage())
+    await later.page.addInitScript(x => {
+      localStorage.setItem('histokaart', JSON.stringify({ year: 1900, x, y: 487_400, zoom: 9 }))
+    }, x)
+    await later.page.goto(site.url)
+    await later.shows(1900, 9)
+  })
+
   test('a place that is copied later appears when the app comes back to the front', async ({
     page,
     site,

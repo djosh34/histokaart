@@ -78,7 +78,7 @@ export class FakeBucket {
   /** Reads since the last reset, in order: `9/2354-2355 tables` or `9/2354-2355 image 12`. */
   log: string[] = []
   /** Lets a test change the pack at a level. Undefined means that it is not in the bucket. */
-  onPack: (level: number, pack: Buffer) => Buffer | undefined = (_level, pack) => pack
+  onPack: (level: number, pack: Buffer, name: string) => Buffer | undefined = (_level, pack) => pack
   /** The levels that the archive says are completely copied. */
   complete: number[] = []
   /** Sends something else than an image. */
@@ -128,7 +128,7 @@ export class FakeBucket {
         JSON.stringify(name === 'complete.json' ? { levels: this.complete } : { sheets: [SHEET] }),
       )
     }
-    const pack = this.onPack(level, packFor(level))
+    const pack = this.onPack(level, packFor(level), name)
     if (!first) this.log.push(`${name} tables`)
     else if (pack) {
       const table = 12 + 64 * SERVICES * 2
