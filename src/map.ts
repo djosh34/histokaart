@@ -115,7 +115,8 @@ export function mountMap(
 
   /** Where the middle of the screen will be in a moment. */
   function ahead(): Point {
-    const lead = LEAD * Math.exp((speed.time - performance.now()) / MOMENTUM)
+    const still = performance.now() - speed.time
+    const lead = still < MOMENTUM ? LEAD * Math.exp(-still / MOMENTUM) : 0
     return { x: state.x + speed.x * lead, y: state.y + speed.y * lead }
   }
 
@@ -196,8 +197,8 @@ export function mountMap(
       next.x,
       next.y,
     )
-    // The movement slows down, so look again until this is about the place itself.
-    if (Math.hypot(next.x - state.x, next.y - state.y) > TILE * metresPerPixel(zoom)) fetchSoon()
+    // Look again until this is about the place itself.
+    if (next.x !== state.x || next.y !== state.y) fetchSoon()
   }
 
   /** Where someone can go from here: further along, in, out, or to another year. */
