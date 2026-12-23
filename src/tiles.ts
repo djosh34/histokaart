@@ -240,7 +240,11 @@ export class Tiles {
       const { name, pack, number: first } = range[0]!
       const last = range.at(-1)!.number
       const work = async (signal: AbortSignal) => {
-        const files = await this.archive.fetch(name, pack, first, last, signal)
+        const files = await this.archive.fetch(name, pack, first, last, signal).catch(error => {
+          // Look on the phone again before the next try: its storage may only have been slow.
+          for (const picture of range) picture.on = undefined
+          throw error
+        })
         // What lies in between came along. It belongs to a place or a year nearby.
         for (const number of files.keys()) {
           const picture = this.packs.get(name)?.pictures?.get(number)

@@ -330,6 +330,29 @@ test.describe('images', () => {
     await app.shows(1900, 9)
   })
 
+  test('a storage that was slow once still shows its maps without a connection', async ({
+    app,
+    site,
+    context,
+  }) => {
+    await app.idle(site.bucket)
+    await app.page.close()
+    await site.stop()
+    const offline = new App(await context.newPage())
+    await offline.page.addInitScript(() => {
+      const match = Cache.prototype.match
+      const start = performance.now()
+      Cache.prototype.match = async function (...request) {
+        const isImage = /maps\/\d+\/\d+-\d+\/\d+$/.test(String(request[0]))
+        if (isImage && performance.now() - start < 2000) await new Promise(done => setTimeout(done, 2500))
+        return match.apply(this, request)
+      }
+    })
+    await offline.page.goto(site.url)
+    await offline.shows(1900, 9)
+    await site.start()
+  })
+
   test('damaged tables on the phone are fetched again', async ({ app, site }) => {
     await app.idle(site.bucket)
     await app.page.evaluate(async () => {
