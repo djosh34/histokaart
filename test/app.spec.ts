@@ -303,6 +303,35 @@ test.describe('images', () => {
     expect(stopped).toBeGreaterThan(0)
   })
 
+  test('a preload that hangs does not keep its images from the screen', async ({ page, site }) => {
+    let hangs = true
+    site.bucket.onImage = ({ edition }) => {
+      if (edition === 1902 && hangs) return new Promise(() => {})
+    }
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 9)
+    await expect.poll(() => site.bucket.images().length).toBeGreaterThan(60)
+    await page.waitForTimeout(1500)
+    hangs = false
+    await app.chooseYear(1910)
+    await expect.poll(() => app.colourAt(195, 422), { timeout: 5000 }).toEqual(colourOf(1910, 9))
+  })
+
+  test('without a connection the app becomes quiet', async ({ app, site }) => {
+    await app.idle(site.bucket)
+    await site.stop()
+    await app.chooseYear(1950)
+    let requests = 0
+    app.page.on('request', () => requests++)
+    // Failed images wait longer after every try. Preloading does not try at all.
+    await app.page.waitForTimeout(8000)
+    requests = 0
+    await app.page.waitForTimeout(6000)
+    expect(requests).toBeLessThan(30)
+    await site.start()
+  })
+
   test('after preloading failed, the screen can still ask for the same images at once', async ({
     page,
     site,

@@ -14,7 +14,7 @@ type Entry<T> = Task & { value?: T }
 /** A pack with what is known about its images, by number. */
 type PackEntry = Entry<Pack | 'gap' | 'absent'> & { pictures?: Map<number, Picture> }
 /** A request, and what it is for. */
-type Run = { tasks: Task[]; since: number; abort: AbortController }
+type Run = { tasks: Task[]; isLater: boolean; since: number; abort: AbortController }
 /** An image in a pack. `on` says where it is, once that is known. */
 type Picture = Task & { key: string; name: string; pack: Pack; number: number; on?: 'phone' | 'bucket' }
 
@@ -103,7 +103,7 @@ export class Tiles {
     this.edge = edge
     this.later = later
     this.square = squareAt(x, y)
-    this.calmAt = Date.now() + CALM
+    this.calmAt = Math.max(this.calmAt, Date.now() + CALM)
     this.dropPacks()
     this.pump()
   }
@@ -131,7 +131,8 @@ export class Tiles {
     // The rest starts when the screen is there. On a slow connection it would only take bandwidth away.
     if (!this.isLoading(this.screen)) {
       this.show(this.edge, PARALLEL_LATER, due)
-      if (!this.isLoading(this.edge)) {
+      // Without a connection there is nothing to preload.
+      if (this.isDone([...this.screen, ...this.edge])) {
         due.push(this.calmAt)
         if (this.calmAt <= Date.now()) this.preload(due)
       }
@@ -158,8 +159,9 @@ export class Tiles {
   private cancelStale(due: number[]) {
     const packs = this.screen.map(place => this.packs.get(nameOf(place)))
     const needed = new Set<Task | undefined>([...packs, ...this.picturesOf(this.screen)])
-    for (const { tasks, since, abort } of this.running) {
-      if (tasks.some(task => needed.has(task))) continue
+    for (const { tasks, isLater, since, abort } of this.running) {
+      // A preload that hangs makes room even when the screen needs its images: the screen asks again itself.
+      if (!isLater && tasks.some(task => needed.has(task))) continue
       if (Date.now() - since > STALE) abort.abort()
       else due.push(since + STALE + 1)
     }
@@ -179,6 +181,10 @@ export class Tiles {
       if (this.packs.size <= KEEP_PACKS) return
       if (!busy && !needed.has(name)) this.packs.delete(name)
     }
+  }
+
+  private isDone(places: Place[]): boolean {
+    return !places.some(place => ['loading', 'failed'].includes(this.find(place).state))
   }
 
   private isLoading(places: Place[]): boolean {
@@ -277,7 +283,7 @@ export class Tiles {
   }
 
   private run(tasks: Task[], work: (signal: AbortSignal) => Promise<void>, isLater: boolean) {
-    const run = { tasks, since: Date.now(), abort: new AbortController() }
+    const run = { tasks, isLater, since: Date.now(), abort: new AbortController() }
     this.running.add(run)
     let isLate = false
     const timer = setTimeout(
