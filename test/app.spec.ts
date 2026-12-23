@@ -379,8 +379,9 @@ test.describe('images', () => {
     const app = new App(page)
     await app.shows(1900, 8)
     site.bucket.onImage = () => new Promise(() => {})
-    await app.chooseYear(1903)
-    await expect(page.locator('#note')).toHaveText('1903 laadt, nog 1900')
+    // One key press. On the way to 1903 the year 1901 can show, because it has the images of 1900.
+    await app.chooseYear(1910)
+    await expect(page.locator('#note')).toHaveText('1910 laadt, nog 1900')
     await expect(page.locator('#series')).not.toHaveText('Bonnebladen')
   })
 
