@@ -1,6 +1,4 @@
-from contextlib import nullcontext
 import hashlib
-from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
@@ -9,7 +7,6 @@ import unittest
 from unittest.mock import patch
 
 import bucket as b
-import move
 
 
 class Reply:
@@ -56,12 +53,15 @@ class Amsterdam(unittest.TestCase):
 
     def test_upload_names_the_class_and_compares_the_md5(self):
         md5 = hashlib.md5(b'map').hexdigest()
-        self.replies(Reply(ETag=f'"{md5}"'), Reply(ETag='"other"'))
+        self.replies(Reply(ETag=f'"{md5}"'))
         self.assertEqual(self.bucket.put('tile', b'map'), (3, md5))
         method, path, body, headers = self.connection.return_value.request.call_args[0]
         self.assertEqual((method, path, body), ('PUT', '/maps/tile', b'map'))
         self.assertEqual(headers['x-amz-storage-class'], 'ONEZONE_IA')
-        with self.assertRaisesRegex(b.Stop, 'damaged'):
+        self.replies(Reply(ETag='"other"'), Reply(ETag=f'"{md5}"'))
+        self.assertEqual(self.bucket.put('tile', b'map'), (3, md5))
+        self.replies(*[Reply(ETag='"other"')] * 5)
+        with self.assertRaisesRegex(b.Retry, 'damaged'):
             self.bucket.put('tile', b'map')
 
     def test_list_reads_all_pages_and_refuses_another_class(self):
@@ -81,20 +81,6 @@ class Amsterdam(unittest.TestCase):
         with self.assertRaisesRegex(b.Stop, '403') as refusal:
             self.bucket.read('pack', 0, 3)
         self.assertNotIsInstance(refusal.exception, b.Retry)
-
-    def test_move_checks_both_sides_and_sends_the_object_again(self):
-        good, sent = b'map' * 9, []
-        self.connection.return_value.request.side_effect = lambda m, p, body, h: sent.append(b''.join(body))
-        f = dict(fileName='tile', contentLength=27, contentSha1=hashlib.sha1(good).hexdigest(),
-                 contentType='application/json', fileInfo={'b2-content-encoding': 'gzip'})
-        md5 = hashlib.md5(good).hexdigest()
-        self.replies(Reply(ETag=f'"{hashlib.md5(b"bad").hexdigest()}"'), Reply(ETag='"other"'), Reply(ETag=f'"{md5}"'))
-        source = type('Source', (), dict(files='', headers={}))
-        with patch.object(move, 'request', side_effect=[nullcontext(BytesIO(x)) for x in (b'bad', good, good)]):
-            self.assertEqual(move.transfer(source, self.bucket, f), (27, md5))
-        self.assertEqual(sent, [b'bad', good, good])
-        headers = self.connection.return_value.request.call_args[0][3]
-        self.assertEqual((headers['x-amz-storage-class'], headers['Content-Encoding']), ('ONEZONE_IA', 'gzip'))
 
 
 if __name__ == '__main__':

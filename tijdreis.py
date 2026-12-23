@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 import zlib
 
 from archive import GB, HOME, Stop, encode, request, require
-from bucket import Bucket, Retry
+from bucket import Bucket, Retry, facts
 
 
 HOST = 'tiles.arcgis.com'
@@ -46,9 +46,9 @@ JSON = {'Content-Type': 'application/json'}
 RATE = 1000         # requests per second to Esri. The owner's maximum.
 CONNECTIONS = 400   # enough for that rate at 0.4 s per request
 PACKS = 6           # packs downloading or uploading at the same time
-# 500 GB cost €4.95 for 31 days with VAT, at €0.00803 per GB per 730 hours without. The 116.5 GB in the
-# US bucket cost at most €1.01 more. The owner's limit for both is €6.
-STORAGE = 500 * GB
+# 460 GB cost €4.97 for 31 days with VAT, at €0.000012 per GB per hour without, the price from 2027 on.
+# The 116.5 GB in the US bucket cost at most €1.01 more. The owner's limit for both is €6.
+STORAGE = 460 * GB
 
 
 def services():
@@ -231,6 +231,10 @@ def verify(progress, z, want):
                     f'{pack_name(z, row, col)} lacks tiles that it should have')
 
 
+def finished(z):
+    return encode(dict(levels=list(range(z + 1))))
+
+
 def distance(z, row, col):
     """Distance from Amsterdam to the middle of a pack, to copy the most used area first."""
     size = SIZE0 / 2 ** z
@@ -245,6 +249,7 @@ class Copy:
         self.tags = {}     # Esri bundle of 128 x 128 tiles to {service: ETag}
         self.lock = threading.Lock()
         self.stored = 0
+        self.found = {}   # what the bucket held at the start
 
     def fetch(self, z, row, col, want):
         """Return {(service, tile): bytes or None} for one pack.
@@ -315,7 +320,11 @@ class Copy:
             with self.lock:
                 require(self.stored + len(data) <= STORAGE, 'The next pack would exceed €6 per month')
                 self.stored += len(data)
-            info = self.bucket.put(pack_name(z, row, col), data)
+            name, info = pack_name(z, row, col), facts(data)
+            # A pack from just before a stop can be there without a record. Phones may have read it.
+            require(self.found.get(name, info) == info, f'{name} already exists with other content')
+            if name not in self.found:
+                self.bucket.put(name, data)
         self.progress.add(z, row, col, codes, len(images), info)
 
     def level(self, z):
@@ -342,10 +351,10 @@ class Copy:
                 raise
         verify(self.progress, z, want)
         if todo or z == LEVELS[-1]:   # a restart must not shorten the list
-            self.bucket.put(COMPLETE, encode(dict(levels=list(range(z + 1)))), **JSON)
+            self.bucket.put(COMPLETE, finished(z), **JSON)
 
     def run(self):
-        stored = self.bucket.list()
+        stored = self.found = self.bucket.list()
         self.stored = sum(size for size, _ in stored.values())
         for name, info in self.progress.objects().items():
             require(stored.get(name) == info, f'{name} is missing or changed in the bucket')
@@ -417,7 +426,7 @@ def put_sheets(bucket, stored):
         bucket.put(ROOT + 'sheets.json', encode(dict(credit='Kadaster', sheets=index)), **JSON)
     with ThreadPoolExecutor(PACKS) as pool:
         jobs = [pool.submit(bucket.put, name, data, **JSON, **{'Content-Encoding': 'gzip'})
-                for name, data in squares(index).items() if name not in stored]
+                for name, data in squares(index).items() if stored.get(name) != facts(data)]
     for job in jobs:
         job.result()
 
@@ -452,11 +461,13 @@ def check(esri, bucket, progress, samples=1000):
     everything, objects = bucket.list(), progress.objects()   # also checks every storage class
     stored = {name: info for name, info in everything.items() if name.startswith(ROOT)}
     index = read_index(bucket, stored[ROOT + 'sheets.json'][0])
-    expected = objects.keys() | squares(index).keys() | LEFTOVERS | {COMPLETE, ROOT + 'sheets.json'}
-    require(stored.keys() - {ROOT + 'manifest.json'} == expected
-            and all(stored[name] == info for name, info in objects.items()), 'The bucket differs from the tables')
+    expected = {**objects, ROOT + 'sheets.json': stored[ROOT + 'sheets.json'], COMPLETE: facts(finished(LEVELS[-1])),
+                **{name: facts(data) for name, data in squares(index).items()}}
+    ignored = LEFTOVERS | {ROOT + 'manifest.json'}
+    require({name: info for name, info in stored.items() if name not in ignored} == expected,
+            'The bucket differs from the tables')
     print(f'{len(everything)} objects, {sum(size for size, _ in everything.values()) / GB:.2f} GB, all in one '
-          f'data centre. Useless leftovers: {sorted(LEFTOVERS)}', flush=True)
+          f'data centre. Useless leftovers: {sorted(LEFTOVERS & stored.keys())}', flush=True)
     counts, copied, skipped, gaps = [], [], [], []
     for z in LEVELS:
         want = wanted(progress, z)

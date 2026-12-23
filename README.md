@@ -16,9 +16,9 @@ Three rules keep the number of requests down:
 
 Every object has the storage class One Zone - Infrequent Access, `ONEZONE_IA`. It lies in one data centre. If that is lost, the maps have to come from the sources again. `bucket.py` names the class on every upload and stops when a listing shows another one. Scaleway stores an upload even if its checksum is wrong, so `bucket.py` compares the MD5 that Scaleway reports with its own.
 
-The copier stops at 500 GB in the bucket. That costs €4.95 for 31 days with VAT, at €0.00803 per GB per 730 hours without. The limit for all storage together is €6. The 116.5 GB in the former US bucket cost at most €1.01 of that.
+The copier stops at 460 GB in the bucket. That costs €4.97 for 31 days with VAT, at the price from 2027 on, €0.000012 per GB per hour without. The limit for all storage together is €6. The 116.5 GB in the former US bucket cost at most €1.01 of that.
 
-`move.py` brought everything over from the US bucket, a Backblaze B2 bucket. Each object was checked against its SHA-1 on arrival and by MD5 after the upload. Two objects of 1 byte are leftovers of a test, `tiles/v1/probe-that-cannot-succeed` and `tiles/v1/speedtest`.
+`move.py` in commit `e106e5d` brought everything over from the US bucket, a Backblaze B2 bucket. It is done and no longer here. Each object was checked against its SHA-1 on arrival and by MD5 after the upload. Two objects of 1 byte are leftovers of a test, `tiles/v1/probe-that-cannot-succeed` and `tiles/v1/speedtest`.
 
 ### Format
 
@@ -55,7 +55,7 @@ The same command resumes after a stop or a reboot. The service restarts by itsel
 
 `archive.py` copies the [PDOK TOPRaster national ZIPs](https://service.pdok.nl/kadaster/brt-topraster/atom/index.xml) for 2023 through 2026. Credit: CC-BY Kadaster, publication year per package, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The GeoTIFFs are unchanged. These six scales do not establish native zoom coverage or local edition dates for the 1815–2026 timeline.
 
-The PDOK copy is complete and `move.py` brought it to Amsterdam. `archive.py` wrote to the US bucket, which gets no new maps. Run `python3 -B -m unittest` offline. The uploader uses Python 3.9+ on Linux, the existing private B2 archive, and the original TOP250 ZIPs and feed in `~/.local/share/histokaart/topotijdreis/`. It expects a single writer. On the upload host, run this preflight from the checkout:
+The PDOK copy is complete and is in Amsterdam too. `archive.py` wrote it to the US bucket, which gets no new maps. Do not run it with `--copy` again. The rest of this section describes how it worked. Run `python3 -B -m unittest` offline. The uploader uses Python 3.9+ on Linux, the existing private B2 archive, and the original TOP250 ZIPs and feed in `~/.local/share/histokaart/topotijdreis/`. It expects a single writer. On the upload host, run this preflight from the checkout:
 
 ```sh
 sudo systemd-run --wait --pipe --uid="$(id -un)" -d \
@@ -64,8 +64,8 @@ sudo systemd-run --wait --pipe --uid="$(id -un)" -d \
   /usr/bin/python3 -I archive.py
 ```
 
-Preflight checks the private bucket, its versions, the initial manifest and the feeds. It reads back any initial files it has not verified yet. Append `--copy` to transfer or resume. After an interrupted upload, the next run checks B2 before writing again. A partial PDOK download restarts that ZIP. A completed download stays on disk until all its parts pass SHA-256 read-back.
+Preflight checks the private bucket, its versions, the initial manifest and the feeds. It reads back any initial files it has not verified yet. With `--copy` it transferred or resumed. After an interrupted upload, the next run checks B2 before writing again. A partial PDOK download restarts that ZIP. A completed download stays on disk until all its parts pass SHA-256 read-back.
 
-Keep `~/.local/share/histokaart/pdok-2023-2026/` private and preserve `progress.json`. Allow 6 GB for one ZIP plus space for the checkpoint. The uploader reserves each ZIP and B2 read before requesting it. It stops at 60 GB of ZIP requests, 100 GB of B2 reads or 100 GB stored under `sources/`, including previous versions. It refuses duplicate versions and unfinished large files. At $6.95/TB per 30 days and $0.01/GB downloaded, those B2 limits cost at most $1.72 for 31 days before taxes, without free allowances. This is a batch limit, not a provider billing cap. The tile copier guards the monthly limit for the whole bucket.
+Keep `~/.local/share/histokaart/pdok-2023-2026/` private and preserve `progress.json`. Allow 6 GB for one ZIP plus space for the checkpoint. The uploader reserves each ZIP and B2 read before requesting it. It stops at 60 GB of ZIP requests, 100 GB of B2 reads or 100 GB stored under `sources/`, including previous versions. It refuses duplicate versions and unfinished large files. At $6.95/TB per 30 days and $0.01/GB downloaded, those B2 limits cost at most $1.72 for 31 days before taxes, without free allowances. This is a batch limit, not a provider billing cap.
 
-In B2, `sources/manifests/nl-topraster-2023-2026-v1.json` lists the ZIPs. Concatenate each package's `parts` in order, prefixing each hash with `sources/sha256/`. Check the package `sha256` before opening the ZIP. Each sheet entry identifies a GeoTIFF by its original member path, ZIP header offset and uncompressed SHA-256. TOP250 uses the sheet index in the linked initial manifest. Use the embedded georeferencing and sheet evidence, not the package year, for local lookups.
+In both buckets, `sources/manifests/nl-topraster-2023-2026-v1.json` lists the ZIPs. Concatenate each package's `parts` in order, prefixing each hash with `sources/sha256/`. Check the package `sha256` before opening the ZIP. Each sheet entry identifies a GeoTIFF by its original member path, ZIP header offset and uncompressed SHA-256. TOP250 uses the sheet index in the linked initial manifest. Use the embedded georeferencing and sheet evidence, not the package year, for local lookups.

@@ -142,6 +142,30 @@ class Copy(unittest.TestCase):
         with self.assertRaisesRegex(t.Stop, 'missing or changed'):
             self.run_copy()
 
+    def test_pack_from_just_before_a_stop_never_changes(self):
+        with patch.object(t.Progress, 'add', side_effect=t.Stop('power cut')), self.assertRaisesRegex(t.Stop, 'cut'):
+            self.run_copy()
+        self.esri.stopped = None
+        name = t.pack_name(0, 4, 4)
+        stored = self.bucket.files[name]
+        self.run_copy()
+        self.assertIs(self.bucket.files[name], stored)
+        with patch.object(t.Progress, 'objects', return_value={}):
+            t.Copy(self.esri, self.bucket, t.Progress(self.path.with_name('new.db'))).run()
+            self.bucket.files[name] = b'other'
+            with self.assertRaisesRegex(t.Stop, 'other content'):
+                t.Copy(self.esri, self.bucket, t.Progress(self.path.with_name('newer.db'))).run()
+
+    def test_check_compares_the_small_files_too(self):
+        self.run_copy()
+        for name in self.bucket.files:
+            if 'sheets/' in name or name == t.COMPLETE:
+                with patch.dict(self.bucket.files, {name: b'damaged'}), self.assertRaisesRegex(t.Stop, 'differs'):
+                    t.check(self.esri, self.bucket, self.progress, samples=5)
+        for name in t.LEFTOVERS:
+            del self.bucket.files[name]
+        t.check(self.esri, self.bucket, self.progress, samples=5)
+
     def test_wrong_etag_group_stops(self):
         with patch.object(t.random, 'random', return_value=0), \
                 patch.object(self.esri, 'tile', lambda *p: b'\xff\xd8%d %d %d %d' % p):

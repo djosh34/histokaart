@@ -1,6 +1,5 @@
 """The private Scaleway bucket in Amsterdam. Every object is stored in one data centre, ONEZONE_IA."""
 
-import base64
 import hashlib
 import hmac
 import http.client
@@ -20,6 +19,11 @@ CLASS = 'ONEZONE_IA'
 
 class Retry(Stop):
     """A later run can succeed, so systemd may restart the copy. Any other stop is final."""
+
+
+def facts(data):
+    """Size and MD5, as a listing shows them."""
+    return len(data), hashlib.md5(data).hexdigest()
 
 
 def signed(key, method, path, query, headers, body_hash, now):
@@ -89,13 +93,15 @@ class Bucket:
             query['continuation-token'] = page.findtext('{*}NextContinuationToken')
 
     def put(self, name, data, **headers):
-        """Store an object. Scaleway checks the MD5 before it accepts it."""
-        md5 = hashlib.md5(data)
-        response, _ = self.call('PUT', name, data, **{
-            'Content-MD5': base64.b64encode(md5.digest()).decode(), 'x-amz-storage-class': CLASS,
-            'Content-Type': 'application/octet-stream', **headers})
-        require(response.getheader('ETag') == f'"{md5.hexdigest()}"', f'{name} arrived damaged')
-        return len(data), md5.hexdigest()
+        """Store an object. Scaleway stores a damaged upload too, so compare the MD5 it reports."""
+        size, md5 = facts(data)
+        for _ in range(5):
+            response, _ = self.call('PUT', name, data, **{
+                'x-amz-storage-class': CLASS, 'Content-Type': 'application/octet-stream', **headers})
+            if response.getheader('ETag') == f'"{md5}"':
+                return size, md5
+            print(f'Bucket retry after damaged {name}', flush=True)
+        raise Retry(f'{name} keeps arriving damaged')
 
     def read(self, name, first, last):
         return self.call('GET', name, Range=f'bytes={first}-{last}')[1]
