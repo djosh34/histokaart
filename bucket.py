@@ -56,12 +56,14 @@ class Bucket:
         path, query = f"/{self.key['bucket']}/{name}".rstrip('/'), urlencode(sorted(query))
         for attempt in range(9):
             try:
-                if not getattr(self.local, 'conn', None):
+                # Scaleway drops a connection that is idle for about five seconds.
+                if not getattr(self.local, 'conn', None) or time.monotonic() - self.local.used > 3:
                     self.local.conn = http.client.HTTPSConnection(self.host, timeout=120)
                 self.local.conn.request(method, path + ('?' + query if query else ''), body,
                                         signed(self.key, method, path, query, headers, body, time.gmtime()))
                 response = self.local.conn.getresponse()
                 data = response.read()
+                self.local.used = time.monotonic()
                 if response.status in (200, 206):
                     return response, data
                 reason = f'HTTP {response.status}'
