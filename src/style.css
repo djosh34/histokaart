@@ -93,7 +93,6 @@ button {
 }
 
 #credits {
-  position: relative;
   pointer-events: auto;
 }
 #credits summary {
@@ -126,9 +125,9 @@ button {
 #credits div {
   position: absolute;
   right: 0;
-  top: 26px;
+  top: calc(100% + 6px); /* below the map label, however tall that is */
   width: min(270px, 100vw - 16px - var(--left) - var(--right));
-  max-height: calc(100dvh - 128px - var(--above) - var(--below)); /* always ends above the timeline */
+  max-height: calc(100dvh - 190px - var(--above) - var(--below)); /* ends above the timeline */
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
