@@ -94,7 +94,6 @@ export class Tiles {
     const { archive, square } = this
     const again: number[] = []
     if (square) again.push(this.load(this.squares, square, signal => archive.sheets(square, signal)))
-    for (const place of this.tables) if (this.active < PARALLEL) again.push(this.loadPack(place))
     for (const place of this.wanted) {
       if (this.active >= PARALLEL) return
       const known = this.lookup(place)
@@ -104,6 +103,10 @@ export class Tiles {
       const name = packAt(place.row, place.column)
       const read = (signal: AbortSignal) => archive.image(place.level, name, pack, number, signal)
       again.push(this.load(this.images, imageKey(place, number), read))
+    }
+    for (const place of this.tables) {
+      if (this.active >= PARALLEL) return
+      again.push(this.loadPack(place))
     }
     const next = Math.min(...again)
     if (next < Number.POSITIVE_INFINITY) this.retry = window.setTimeout(() => this.pump(), next - Date.now())
