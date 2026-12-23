@@ -5,6 +5,8 @@ import type { Archive } from './host.ts'
 
 export type Key = { bucket: string; keyID: string; applicationKey: string }
 type Pack = { codes: Uint16Array; offsets: Uint32Array }
+/** The map sheets of the whole country and the levels that are completely copied. */
+type Index = { sheets?: Sheet[]; complete: number[] }
 
 const LOGIN = 'https://api.backblazeb2.com/b2api/v3/b2_authorize_account'
 const ROOT = 'tiles/v1/'
@@ -27,8 +29,8 @@ export class B2Archive implements Archive {
   private fetch: typeof fetch
   private session?: Promise<{ url: string; token: string }>
   private packs = new Map<string, Promise<Pack | undefined>>()
-  private extras?: Promise<{ sheets?: Sheet[]; complete: number[] }>
-  private extrasReadAt = 0
+  private index?: Promise<Index>
+  private indexReadAt = 0
 
   constructor(key: Key, fetcher: typeof fetch = fetch) {
     this.key = key
@@ -38,7 +40,7 @@ export class B2Archive implements Archive {
   async block(level: number, row: number, column: number): Promise<Block> {
     const [pack, { sheets, complete }] = await Promise.all([
       this.pack(`${level}/${row}-${column}`),
-      this.readExtras(),
+      this.readIndex(),
     ])
     const nothing = complete.includes(level)
       ? Array.from({ length: TILES }, () => [[1815, -1] as [number, number]])
@@ -90,23 +92,33 @@ export class B2Archive implements Archive {
     }
   }
 
-  /** The sheet index and the list of finished levels. Both may still change while the copy runs. */
-  private readExtras() {
-    if (!this.extras || Date.now() - this.extrasReadAt > REFRESH) {
-      this.extrasReadAt = Date.now()
-      const reading = Promise.all([this.read('sheets.json'), this.read('complete.json')]).then(
-        ([sheets, complete]) => ({
-          sheets: sheets ? (JSON.parse(sheets.toString()).sheets as Sheet[]) : undefined,
-          complete: complete ? (JSON.parse(complete.toString()).levels as number[]) : [],
-        }),
+  /** What applies to all packs. The copy may change it, so it is read again now and then, in the background. */
+  private readIndex(): Promise<Index> {
+    if (this.index && Date.now() - this.indexReadAt < REFRESH) return this.index
+    this.indexReadAt = Date.now()
+    const reading = this.loadIndex()
+    if (this.index) {
+      reading.then(
+        () => {
+          this.index = reading
+        },
+        () => {}, // Keep the one we have and try again after the next pause.
       )
-      const before = this.extras
-      this.extras = before ? reading.catch(() => before) : reading
-      reading.catch(() => {
-        if (!before) this.extras = undefined
-      })
+      return this.index
     }
-    return this.extras
+    this.index = reading
+    reading.catch(() => {
+      this.index = undefined
+    })
+    return reading
+  }
+
+  private async loadIndex(): Promise<Index> {
+    const [sheets, complete] = await Promise.all([this.read('sheets.json'), this.read('complete.json')])
+    return {
+      sheets: sheets && JSON.parse(sheets.toString()).sheets,
+      complete: complete ? JSON.parse(complete.toString()).levels : [],
+    }
   }
 
   /** Bytes `first` through `last` of an object, or all of it. Undefined when it does not exist. */
@@ -165,8 +177,9 @@ function runs({ codes }: Pack): [number, number][][] {
 }
 
 /** Whether a sheet can be on show somewhere in a block. Compares the box around the sheet. */
-function touches({ zoom, ring }: Sheet, level: number, row: number, column: number): boolean {
+function touches({ zoom, rings }: Sheet, level: number, row: number, column: number): boolean {
   if (level < zoom[0] || level > zoom[1]) return false
+  const ring = rings.flat()
   const columns = ring.map(([x]) => columnAt(x, level) / BLOCK)
   const rows = ring.map(([, y]) => rowAt(y, level) / BLOCK)
   return (

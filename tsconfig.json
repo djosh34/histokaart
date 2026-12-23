@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
-    "target": "ES2023",
+    "target": "ES2024",
     "module": "NodeNext",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": ["node"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -10,7 +10,6 @@
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true,
-    "resolveJsonModule": true,
     "skipLibCheck": true,
     "noEmit": true
   },

@@ -95,7 +95,7 @@ export function mountInput(
     contact.y = event.clientY
     if (gesture.kind === 'pinch') {
       const after = middle()
-      if (before.spread > 0 && after.spread > 0) on.zoom(after.spread / before.spread, after.x, after.y)
+      if (before.spread > 0 && after.spread > 0) on.zoom(after.spread / before.spread, before.x, before.y)
       on.pan(after.x - before.x, after.y - before.y)
       return
     }

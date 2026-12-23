@@ -102,12 +102,13 @@ export function seriesFor(year: number, level: number): string {
 export type Sheet = {
   series: string
   editions: number[]
-  /** For sheets without a year, for example "tussen 1836 en 1859". */
+  /** For sheets without a year. */
   period?: string
   zoom: [first: number, last: number]
   from: number
   through: number
-  ring: [x: number, y: number][]
+  /** A place is on the sheet when it is inside an odd number of these. */
+  rings: [x: number, y: number][][]
 }
 
 /** The sheet on show at a place. The index lists the sheet on top first. */
@@ -119,24 +120,31 @@ export function sheetAt(
   y: number,
 ): Sheet | undefined {
   return sheets.find(
-    ({ zoom, from, through, ring }) =>
-      level >= zoom[0] && level <= zoom[1] && year >= from && year <= through && inside(ring, x, y),
+    ({ zoom, from, through, rings }) =>
+      level >= zoom[0] && level <= zoom[1] && year >= from && year <= through && inside(rings, x, y),
   )
+}
+
+export function seriesOf({ series }: Sheet): string {
+  return series.startsWith('TMK 1850') ? 'Topografische Militaire Kaart 1850' : series
 }
 
 /** The likely edition of a sheet in a year, in words. Empty when the index does not say. */
 export function dateOf({ editions, period }: Sheet, year: number): string {
-  const edition = editions.findLast(edition => edition <= year)
-  if (edition) return `kaart uit ${edition}`
-  return period ? `kaart van ${period}` : ''
+  // The index writes a period as "tussen 1836 en 1859".
+  const date =
+    editions.findLast(edition => edition <= year) ?? period?.replace(/^tussen (\d+) en (\d+)$/, '$1–$2')
+  return date ? `kaart uit ${date}` : ''
 }
 
-function inside(ring: Sheet['ring'], x: number, y: number): boolean {
+function inside(rings: Sheet['rings'], x: number, y: number): boolean {
   let within = false
-  let [bx, by] = ring.at(-1)!
-  for (const [ax, ay] of ring) {
-    if (ay > y !== by > y && x < ax + ((y - ay) / (by - ay)) * (bx - ax)) within = !within
-    ;[bx, by] = [ax, ay]
+  for (const ring of rings) {
+    let [bx, by] = ring.at(-1)!
+    for (const [ax, ay] of ring) {
+      if (ay > y !== by > y && x < ax + ((y - ay) / (by - ay)) * (bx - ax)) within = !within
+      ;[bx, by] = [ax, ay]
+    }
   }
   return within
 }

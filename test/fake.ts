@@ -17,16 +17,18 @@ export const colourOf = (year: number, level: number): Colour => [
 ]
 
 const SHEET: Sheet = {
-  series: 'Bonneblad 348',
+  series: 'Bonnebladen',
   editions: EDITIONS.filter(year => year > 1850 && year < 1937),
   zoom: [9, 11],
   from: 1864,
   through: 1936,
-  ring: [
-    [90_000, 470_000],
-    [90_000, 500_000],
-    [140_000, 500_000],
-    [140_000, 470_000],
+  rings: [
+    [
+      [90_000, 470_000],
+      [90_000, 500_000],
+      [140_000, 500_000],
+      [140_000, 470_000],
+    ],
   ],
 }
 

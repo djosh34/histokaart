@@ -1,6 +1,6 @@
 {
   "extends": "../../tsconfig.json",
-  "compilerOptions": { "lib": ["ES2023", "WebWorker"], "types": [] },
+  "compilerOptions": { "lib": ["ES2024", "WebWorker"], "types": [] },
   "include": ["."],
   "exclude": []
 }

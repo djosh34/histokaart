@@ -6,11 +6,13 @@ declare const self: ServiceWorkerGlobalScope
 declare const __FILES__: string[]
 declare const __VERSION__: string
 
-const APP = `app-${__VERSION__}`
+// Other sites on the same host share this storage, so every name says whose it is.
+const APPS = 'histokaart-app-'
+const APP = APPS + __VERSION__
 /** Images live in two caches. When the newer one is full, the older one goes. That drops what was not seen lately. */
-const IMAGES = 'images-'
+const IMAGES = 'histokaart-images-'
 const IMAGES_PER_CACHE = 3000
-const LOOKUPS = 'lookups'
+const LOOKUPS = 'histokaart-lookups'
 
 self.addEventListener('install', event => {
   // `reload` skips the HTTP cache, so a version is never a mix of old and new files.
@@ -26,8 +28,7 @@ self.addEventListener('activate', event => {
 })
 
 async function removeOldVersions() {
-  for (const name of await caches.keys())
-    if (name.startsWith('app-') && name !== APP) await caches.delete(name)
+  for (const name of await caches.keys()) if (name.startsWith(APPS) && name !== APP) await caches.delete(name)
 }
 
 self.addEventListener('message', event => {
@@ -81,13 +82,16 @@ async function keep(request: Request, response: Response, current: Generation) {
   await (await caches.open(IMAGES + current.number)).put(request, response)
 }
 
+/** How long the host may take before an incomplete lookup comes from the phone. */
+const PATIENCE = 3000
+
 /** A complete lookup is as good from the phone. An incomplete one may have grown, so ask the host first. */
 async function lookup(request: Request, event: FetchEvent) {
   const cache = await caches.open(LOOKUPS)
   const stored = await cache.match(request)
   if (stored?.headers.get('x-complete')) return stored
   try {
-    const response = await fetch(request)
+    const response = await fetch(request, stored && { signal: AbortSignal.timeout(PATIENCE) })
     if (response.ok) event.waitUntil(cache.put(request, response.clone()))
     else if (stored) return stored
     return response

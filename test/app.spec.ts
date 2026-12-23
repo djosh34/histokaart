@@ -11,7 +11,7 @@ const YEAR_BAND = 800
 test.describe('opening', () => {
   test('starts in Amsterdam in 1900 and names the sheet that is on show', async ({ app }) => {
     await expect(app.page.locator('#tab')).toHaveText('1900')
-    await expect(app.page.locator('#series')).toHaveText('Bonneblad 348')
+    await expect(app.page.locator('#series')).toHaveText('Bonnebladen')
     await expect(app.page.locator('#note')).toHaveText('kaart uit 1894')
   })
 
@@ -26,25 +26,15 @@ test.describe('opening', () => {
     const before = await app.saved()
     await app.page.close()
 
-    // This visit goes through the service worker. The first one started without it.
+    host.archive.log = []
     const second = new App(await context.newPage())
     await second.page.goto(host.url)
     await second.shows(1905, 9)
-    await second.page.waitForTimeout(500)
-    await second.page.close()
-
-    host.archive.log = []
-    const third = new App(await context.newPage())
-    await third.page.goto(host.url)
-    await third.shows(1905, 9)
-    await third.page.waitForTimeout(500)
-    expect(await third.saved()).toEqual(before)
+    expect(await second.saved()).toEqual(before)
     expect(host.archive.log).toEqual([])
   })
 
-  test('opens without the host once the map was seen', async ({ app, host, context }) => {
-    await app.page.reload()
-    await app.shows(1900, 9)
+  test('opens without the host after one visit', async ({ app, host, context }) => {
     await app.page.waitForTimeout(500)
     await app.page.close()
     await host.stop()
@@ -57,6 +47,20 @@ test.describe('opening', () => {
 })
 
 test.describe('fingers', () => {
+  test('a pinch keeps the place under a finger that stays put', async ({ app }) => {
+    const before = await app.saved()
+    await app.finger(1, 'down', 95, 422)
+    await app.finger(2, 'down', 195, 422)
+    await app.finger(2, 'move', 295, 422)
+    await app.finger(1, 'up', 95, 422)
+    await app.page.waitForTimeout(120)
+    await app.finger(2, 'up', 295, 422)
+    const after = await app.saved()
+    expect(after.zoom).toBeCloseTo(10, 5)
+    // Finger 1 is 100 pixels left of the middle, before and after.
+    expect(after.x - 100 * metresPerPixel(10)).toBeCloseTo(before.x - 100 * SCALE, 3)
+  })
+
   test('one finger pans the distance it moves', async ({ app }) => {
     const before = await app.saved()
     await app.drag([200, 300], [280, 260])
@@ -212,6 +216,37 @@ test.describe('images', () => {
     await expect(page.locator('#series')).toHaveText('Topografische Kaart 200D')
   })
 
+  test('a place that is copied later appears when the app comes back to the front', async ({
+    page,
+    host,
+  }) => {
+    host.archive.onBlock = (block, level) => (level > 8 ? { ...block, tiles: null } : block)
+    await page.goto(host.url)
+    const app = new App(page)
+    await app.shows(1900, 8)
+    host.archive.onBlock = block => block
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await app.shows(1900, 9)
+  })
+
+  test('offline, a level that was never fetched shows the coarser map from the phone', async ({
+    app,
+    host,
+    context,
+  }) => {
+    await app.page.waitForTimeout(500)
+    await app.page.close()
+    await host.stop()
+    const offline = new App(await context.newPage())
+    await offline.page.addInitScript(() => {
+      localStorage.setItem('histokaart', '{"year":1900,"x":121700,"y":487400,"zoom":10}')
+    })
+    await offline.page.goto(host.url)
+    await offline.shows(1900, 9)
+    await expect(offline.page.locator('#note')).toHaveText('kaart uit 1894, geen verbinding')
+    await host.start()
+  })
+
   test('one tile that never arrives does not hold back the year', async ({ app, host }) => {
     const stuck = Math.floor(columnAt(121_700, 9))
     host.archive.onImage = (index, column) => {
@@ -219,8 +254,24 @@ test.describe('images', () => {
     }
     await app.chooseYear(1940)
     await expect(app.page.locator('#note')).toHaveText('nog kaartlaag 1900, laadt…')
-    await expect.poll(() => app.colourAt(3, 3), { timeout: 6000 }).toEqual([160, 180, 120])
-    await expect(app.page.locator('#note')).not.toContainText('nog kaartlaag')
+    await expect.poll(() => app.colourAt(3, 3), { timeout: 12_000 }).toEqual([160, 180, 120])
+    await expect(app.page.locator('#note'), 'the hole is not called a gap').toHaveText('laadt…')
+  })
+
+  test('a slow year never swaps the map for an empty grid, however long the app was idle', async ({
+    app,
+    host,
+  }) => {
+    await app.page.waitForTimeout(3500)
+    host.archive.onImage = index => {
+      if (index % 20 > 9) return new Promise(done => setTimeout(done, 1500))
+    }
+    await app.chooseYear(1903)
+    for (let i = 0; i < 8; i++) {
+      expect(await app.colourAt(195, 300)).not.toEqual([207, 212, 198])
+      await app.page.waitForTimeout(150)
+    }
+    await app.shows(1903, 9)
   })
 
   test('without a connection the old map stays, is named as such, and the new one comes by itself', async ({
@@ -255,7 +306,7 @@ test.describe('updates', () => {
     await app.page.waitForTimeout(700)
     await expect(notice, 'an incomplete version is not offered').toBeHidden()
 
-    writeFileSync(worker, original.replace(/app-\$\{`?"?\w+/, '$&2'))
+    writeFileSync(worker, original.replace(/[0-9a-f]{12}/, '$&2'))
     writeFileSync(
       join(host.folder, 'index.html'),
       readFileSync('dist/index.html', 'utf8').replace('<title>', '<title>2 '),

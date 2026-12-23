@@ -94,11 +94,13 @@ test('a lookup brings only the sheets that touch its block', async () => {
     zoom: [9, 11],
     from: 1815,
     through: 2026,
-    ring: [
-      [x, 480_000],
-      [x, 490_000],
-      [x + 10_000, 490_000],
-      [x + 10_000, 480_000],
+    rings: [
+      [
+        [x, 480_000],
+        [x, 490_000],
+        [x + 10_000, 490_000],
+        [x + 10_000, 480_000],
+      ],
     ],
   })
   const sheets = Buffer.from(

@@ -1,6 +1,6 @@
 /** Holds the one record of what the user is looking at and connects the parts. */
 import './style.css'
-import { dateOf, FIRST_YEAR, LAST_YEAR, seriesFor } from './catalog.ts'
+import { dateOf, FIRST_YEAR, LAST_YEAR, seriesFor, seriesOf } from './catalog.ts'
 import { mountInput } from './input.ts'
 import { mountMap, type Shown } from './map.ts'
 import { mountTimeline } from './timeline.ts'
@@ -48,13 +48,15 @@ const WAITING: Record<Shown['state'], [first: string, note: string]> = {
   absent: ['Nog niet in het archief', ''],
 }
 
-/** Names the map that is on screen, which is not always the one that was asked for. */
+/** Names the map of the selected year at once, and says so while an older one is still on screen. */
 function describe({ year, level, sheet, visible, state: progress }: Shown) {
   const [first, waiting] = WAITING[progress]
-  const notes = []
-  if (visible && year !== state.year) notes.push(`nog kaartlaag ${year}`, waiting)
-  else if (visible) notes.push(sheet ? dateOf(sheet, year) : '', progress === 'failed' ? waiting : '')
-  setText('series', visible ? (sheet?.series ?? seriesFor(year, level)) : first)
+  const notes = [
+    visible && sheet ? dateOf(sheet, state.year) : '',
+    visible && year !== state.year ? `nog kaartlaag ${year}` : '',
+  ]
+  if (visible && (progress === 'loading' || progress === 'failed')) notes.push(waiting)
+  setText('series', visible ? (sheet ? seriesOf(sheet) : seriesFor(state.year, level)) : first)
   setText('note', notes.filter(Boolean).join(', '))
 }
 function setText(id: string, text: string) {
@@ -62,7 +64,8 @@ function setText(id: string, text: string) {
   if (target.textContent !== text) target.textContent = text
 }
 
-const map = mountMap(canvas, state, describe)
+const stored = watchForUpdates(element('update'), element('update-now'), element('update-later'), save)
+const map = mountMap(canvas, state, stored, describe)
 
 let pausing = 0
 const timeline = mountTimeline(band, element('tape'), element('tab'), year => {
@@ -119,10 +122,8 @@ band.addEventListener('keydown', event => {
 })
 
 addEventListener('online', map.resume)
-addEventListener('offline', map.redraw)
 addEventListener('pagehide', save)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) save()
   else map.resume()
 })
-watchForUpdates(element('update'), element('update-now'), element('update-later'), save)

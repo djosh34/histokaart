@@ -76,8 +76,9 @@ export class Tiles {
     this.pump()
   }
 
-  /** Forget earlier failures, for example when the connection is back. */
+  /** Try failures again now, and ask again for blocks that were not in the archive yet. */
   retryNow() {
+    for (const [key, entry] of this.blocks) if (entry.value?.tiles === null) this.blocks.delete(key)
     for (const cache of [this.blocks, this.images]) for (const entry of cache.values()) entry.retryAt = 0
     this.pump()
   }

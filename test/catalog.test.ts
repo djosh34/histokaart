@@ -16,19 +16,19 @@ test('a place falls in the tile the source uses for it', () => {
 })
 
 test('the label dates the sheet, not the selected year', () => {
-  const ring: Sheet['ring'] = [
+  const ring: Sheet['rings'][number] = [
     [120_676, 483_926],
     [120_719, 490_179],
     [130_719, 490_112],
     [130_676, 483_859],
   ]
   const bonne: Sheet = {
-    series: 'Bonneblad 348',
+    series: 'Bonnebladen',
     editions: [1894, 1902, 1908],
     zoom: [9, 11],
     from: 1882,
     through: 1936,
-    ring,
+    rings: [ring],
   }
   const drawing: Sheet = { ...bonne, editions: [], period: 'tussen 1836 en 1859', from: 1836, through: 1849 }
   const at = (year: number, level: number, place: readonly [number, number]) =>
@@ -38,9 +38,21 @@ test('the label dates the sheet, not the selected year', () => {
   assert.equal(dateOf(bonne, 1902), 'kaart uit 1902')
   assert.equal(dateOf(bonne, 1890), '', 'before the first known edition')
   assert.equal(at(1840, 11, AMSTERDAM), drawing)
-  assert.equal(dateOf(drawing, 1840), 'kaart van tussen 1836 en 1859')
+  assert.equal(dateOf(drawing, 1840), 'kaart uit 1836–1859')
   assert.equal(at(1900, 8, AMSTERDAM), undefined, 'another series at this level')
   assert.equal(at(1900, 11, HAARLEM), undefined, 'the neighbouring sheet')
+
+  const hole: Sheet['rings'][number] = [
+    [121_600, 487_300],
+    [121_600, 487_500],
+    [121_800, 487_500],
+    [121_800, 487_300],
+  ]
+  assert.equal(
+    sheetAt([{ ...bonne, rings: [ring, hole] }], 1900, 11, ...AMSTERDAM),
+    undefined,
+    'a hole in the sheet',
+  )
 })
 
 test('zooming past the finest image keeps the finest level', () => {

@@ -3,10 +3,10 @@ import { columnAt, levelFor, metresPerPixel, rowAt, type Sheet, sheetAt, TILE, t
 import { type Found, type Place, Tiles } from './tiles.ts'
 
 export type Shown = {
-  /** Year and level of the map in the middle of the screen. The year stays behind while a new one loads. */
+  /** The year on screen. It stays behind while the selected one loads. */
   year: number
+  /** Level and sheet of the selected year in the middle of the screen. The index does not know every sheet. */
   level: number
-  /** The map sheet there, when the index knows it. */
   sheet?: Sheet
   /** Whether that map has any image on screen. */
   visible: boolean
@@ -29,6 +29,7 @@ type Cells = { level: number; places: Place[]; around: Place[] }
 export function mountMap(
   canvas: HTMLCanvasElement,
   state: View & { year: number },
+  ready: Promise<void>,
   onShown: (s: Shown) => void,
 ) {
   const context = canvas.getContext('2d', { alpha: false })!
@@ -37,10 +38,11 @@ export function mountMap(
   let height = 0
   let density = 1
   let shownYear = state.year
-  let requestedAt = 0
+  let selected = { year: state.year, since: 0 }
   let frame = 0
   let fetching = 0
-  let fetched = { ...state }
+  let fetchedYear = state.year
+  let started = false
 
   function resize() {
     width = canvas.clientWidth
@@ -99,6 +101,14 @@ export function mountMap(
     return best
   }
 
+  /** After a failure the coarser maps are worth asking for too. The phone may still have those. */
+  function withFallbacks(place: Place): Place[] {
+    const list = [bestLevel(place)]
+    for (let last = list[0]!; last.level > 0 && tiles.find(last).state === 'failed'; list.push(last))
+      last = bestLevel(parent(last))
+    return list
+  }
+
   function progress(places: Place[]): { state: Found['state']; ready: number } {
     const count = { loading: 0, failed: 0, gap: 0, absent: 0, ready: 0 }
     for (const place of places) count[tiles.find(bestLevel(place)).state]++
@@ -109,9 +119,9 @@ export function mountMap(
   function fetchNow() {
     clearTimeout(fetching)
     fetching = 0
-    fetched = { ...state }
+    fetchedYear = state.year
     const { places, around } = cells(state.year)
-    tiles.want([...places, ...around].map(bestLevel))
+    if (started) tiles.want([...places, ...around].flatMap(withFallbacks))
   }
 
   /** While the map moves this runs a few times a second, and not at all during a fast flick. */
@@ -128,8 +138,6 @@ export function mountMap(
 
   /** The year or the view is final for now, so get what is missing. */
   function commit() {
-    requestedAt = performance.now()
-    setTimeout(redraw, PATIENCE + 20)
     fetchNow()
     redraw()
   }
@@ -142,11 +150,15 @@ export function mountMap(
     cancelAnimationFrame(frame)
     frame = 0
     if (!width || !height) return
+    if (selected.year !== state.year) {
+      selected = { year: state.year, since: performance.now() }
+      setTimeout(redraw, PATIENCE + 20)
+    }
     const next = cells(state.year)
     const arriving = progress(next.places)
     if (shownYear !== state.year) {
       const settled = arriving.state !== 'loading' && (arriving.ready || arriving.state !== 'failed')
-      const waitedLong = arriving.ready && performance.now() - requestedAt > PATIENCE
+      const waitedLong = arriving.ready && performance.now() - selected.since > PATIENCE
       if (settled || waitedLong || !progress(cells(shownYear).places).ready) shownYear = state.year
     }
 
@@ -161,15 +173,15 @@ export function mountMap(
     })
     const level = middle ?? next.level
     const place = {
-      year: shownYear,
+      year: state.year,
       level,
       row: Math.floor(rowAt(state.y, level)),
       column: Math.floor(columnAt(state.x, level)),
     }
-    const sheet = sheetAt(tiles.sheets(place), shownYear, level, state.x, state.y)
+    const sheet = sheetAt(tiles.sheets(place), state.year, level, state.x, state.y)
     onShown({ year: shownYear, level, sheet, visible, state: arriving.state })
-    // A lookup that just arrived names images, or coarser levels, that were unknown at the last request.
-    if (arriving.state === 'loading' && fetched.year === state.year) fetchSoon()
+    // What arrived or failed can call for images or coarser levels that were unknown at the last request.
+    if (['loading', 'failed'].includes(arriving.state) && fetchedYear === state.year) fetchSoon()
   }
 
   /** Draws a tile, or whatever is in memory for the same place and year. Returns the level it drew. */
@@ -257,7 +269,10 @@ export function mountMap(
 
   new ResizeObserver(resize).observe(canvas)
   resize()
-  commit()
+  ready.then(() => {
+    started = true
+    commit()
+  })
   return { pan, zoom, commit, redraw, resume }
 }
 
