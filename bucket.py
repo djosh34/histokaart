@@ -22,10 +22,9 @@ class Retry(Stop):
     """A later run can succeed, so systemd may restart the copy. Any other stop is final."""
 
 
-def signed(key, method, path, query, headers, body, now):
+def signed(key, method, path, query, headers, body_hash, now):
     """Add an AWS signature, version 4, to the headers."""
     date = time.strftime('%Y%m%dT%H%M%SZ', now)
-    body_hash = hashlib.sha256(body).hexdigest()
     headers = {**headers, 'host': urlsplit(key['endpoint']).netloc,
                'x-amz-date': date, 'x-amz-content-sha256': body_hash}
     names = sorted(headers, key=str.lower)
@@ -54,13 +53,14 @@ class Bucket:
     def call(self, method, name='', body=b'', query=(), **headers):
         """Send one request, again if Scaleway does not answer. Return its headers and body."""
         path, query = f"/{self.key['bucket']}/{name}".rstrip('/'), urlencode(sorted(query))
+        body_hash = hashlib.sha256(body).hexdigest()
         for attempt in range(9):
             try:
                 # Scaleway drops a connection that is idle for about five seconds.
                 if not getattr(self.local, 'conn', None) or time.monotonic() - self.local.used > 3:
                     self.local.conn = http.client.HTTPSConnection(self.host, timeout=120)
                 self.local.conn.request(method, path + ('?' + query if query else ''), body,
-                                        signed(self.key, method, path, query, headers, body, time.gmtime()))
+                                        signed(self.key, method, path, query, headers, body_hash, time.gmtime()))
                 response = self.local.conn.getresponse()
                 data = response.read()
                 self.local.used = time.monotonic()

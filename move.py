@@ -16,11 +16,12 @@ import threading
 import time
 
 from archive import GB, HOME, Stop, as_json, encode, request, require
-from bucket import Bucket
+from bucket import CLASS, Bucket, signed
 
 
 COMPLETE = 'tiles/v1/complete.json'
 WORKERS = 32
+PIECE = 2 ** 20
 
 
 class Source:
@@ -49,19 +50,39 @@ class Source:
                 return found
             start = dict(startFileName=page['nextFileName'], startFileId=page['nextFileId'])
 
-    def get(self, f):
-        for attempt in range(8):
-            try:
-                with request(self.files + f['fileName'], headers=self.headers) as response:
-                    data = response.read()
-                if hashlib.sha1(data).hexdigest() == f['contentSha1']:
-                    return data
-                reason = 'wrong SHA-1'
-            except (Stop, OSError, http.client.HTTPException) as error:
-                reason = error if isinstance(error, Stop) else type(error).__name__
-            print(f'US bucket retry after {reason}', flush=True)
-            time.sleep(2 ** attempt)
-        raise Stop(f"Cannot read {f['fileName']}")
+
+def transfer(source, target, f):
+    """Pass one object on in small pieces, so the memory use stays low. Return its size and MD5."""
+    headers = {'Content-Type': f['contentType'], 'x-amz-storage-class': CLASS,
+               'Content-Length': str(f['contentLength'])}
+    if 'b2-content-encoding' in f['fileInfo']:
+        headers['Content-Encoding'] = f['fileInfo']['b2-content-encoding']
+    path = f"/{target.key['bucket']}/{f['fileName']}"
+    for attempt in range(8):
+        sha1, md5 = hashlib.sha1(), hashlib.md5()
+
+        def pieces(response):
+            while piece := response.read(PIECE):
+                sha1.update(piece)
+                md5.update(piece)
+                yield piece
+        conn = http.client.HTTPSConnection(target.host, timeout=120)
+        try:
+            with request(source.files + f['fileName'], headers=source.headers) as response:
+                conn.request('PUT', path, pieces(response), signed(
+                    target.key, 'PUT', path, '', headers, 'UNSIGNED-PAYLOAD', time.gmtime()))
+                reply = conn.getresponse()
+                reply.read()
+            require(reply.status == 200, f'Scaleway HTTP {reply.status}')
+            require(sha1.hexdigest() == f['contentSha1'], 'wrong SHA-1 from the US')
+            require(reply.getheader('ETag') == f'"{md5.hexdigest()}"', 'wrong MD5 in Amsterdam')
+            return f['contentLength'], md5.hexdigest()
+        except (Stop, OSError, http.client.HTTPException) as error:
+            print(f'Move retry after {error if isinstance(error, Stop) else type(error).__name__}', flush=True)
+            time.sleep(2 ** attempt)   # the next attempt replaces whatever arrived
+        finally:
+            conn.close()
+    raise Stop(f"Cannot move {f['fileName']}")
 
 
 def main():
@@ -75,11 +96,7 @@ def main():
         done = {(name, sha1) for name, sha1 in db.execute('SELECT name, sha1 FROM moved')}
 
         def move(f):
-            data = source.get(f)
-            headers = {'Content-Type': f['contentType']}
-            if 'b2-content-encoding' in f['fileInfo']:
-                headers['Content-Encoding'] = f['fileInfo']['b2-content-encoding']
-            size, md5 = target.put(f['fileName'], data, **headers)
+            size, md5 = transfer(source, target, f)
             with guard, db:
                 db.execute('REPLACE INTO moved VALUES (?,?,?,?)', (f['fileName'], f['contentSha1'], size, md5))
             return size
