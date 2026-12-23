@@ -1,5 +1,5 @@
 /**
- * A stand-in for the private B2 bucket. It checks signatures, answers ranges and lets other sites read, as B2 does.
+ * A stand-in for the private bucket. It checks signatures, answers ranges and lets the site read it, as the real one does.
  * Every image has one colour, so a pixel on screen tells which image it came from.
  */
 import { createHash, createHmac } from 'node:crypto'
@@ -82,6 +82,8 @@ export class FakeBucket {
   onPack: (level: number, pack: Buffer, name: string) => Buffer | undefined = (_level, pack) => pack
   /** The levels that the archive says are completely copied. */
   complete: number[] = []
+  /** What the key may do besides reading: `POST` finishes an upload, `DELETE` deletes. */
+  allowed: string[] = []
   /** Sends something else than an image. */
   damaged = false
   /** Lets a test change what arrives. */
@@ -96,7 +98,7 @@ export class FakeBucket {
   }) => void | Promise<void> = () => {}
   access: Access = {
     endpoint: '',
-    region: 'eu-central-003',
+    region: 'nl-ams',
     bucket: 'maps',
     keyID: '003fake',
     applicationKey: 'K003fake',
@@ -114,13 +116,19 @@ export class FakeBucket {
   }
 
   private async answer(request: IncomingMessage, response: ServerResponse) {
-    // The rule that B2's web page makes: every site may read, and may send the header `range`.
+    // Other sites may read, and may send the header `range`.
     response.setHeader('access-control-allow-origin', '*')
     if (request.method === 'OPTIONS')
       return response.writeHead(200, { 'access-control-allow-headers': 'range' }).end()
     const url = new URL(request.url!, `http://${request.headers.host}`)
-    if (!isSigned(url, this.access)) return response.writeHead(403).end()
-    const name = url.pathname.replace('/maps/tiles/v1/', '')
+    if (!isSigned(url, this.access, request.method)) return response.writeHead(403).end()
+    if (request.method !== 'GET') {
+      const [status, code] = this.allowed.includes(request.method!)
+        ? [404, 'NoSuchUpload']
+        : [403, 'AccessDenied']
+      return response.writeHead(status).end(`<Error><Code>${code}</Code></Error>`)
+    }
+    const name = url.pathname.replace(/^\/[\w-]+\/tiles\/v1\//, '')
     const [first, last] = request.headers.range?.match(/\d+/g)?.map(Number) ?? []
     const object = await this.object(name, first, last)
     if (!object) return response.writeHead(404).end()
@@ -159,7 +167,8 @@ export class FakeBucket {
 }
 
 /** Works out the signature on its own, from Amazon's description of version 4, to compare with the app's. */
-export function isSigned(url: URL, { region, bucket, keyID, applicationKey }: Access): boolean {
+export function isSigned(url: URL, access: Access, method = 'GET'): boolean {
+  const { region, bucket, keyID, applicationKey } = access
   const query = url.searchParams
   const time = query.get('X-Amz-Date') ?? ''
   const [id, day, ...rest] = (query.get('X-Amz-Credential') ?? '').split('/')
@@ -169,7 +178,7 @@ export function isSigned(url: URL, { region, bucket, keyID, applicationKey }: Ac
     .filter(([name]) => name !== 'X-Amz-Signature')
     .sort(([a], [b]) => (a < b ? -1 : 1))
   const canonical = signed.map(pair => pair.map(encodeURIComponent).join('=')).join('&')
-  const request = `GET\n${url.pathname}\n${canonical}\nhost:${url.host}\n\nhost\nUNSIGNED-PAYLOAD`
+  const request = `${method}\n${url.pathname}\n${canonical}\nhost:${url.host}\n\nhost\nUNSIGNED-PAYLOAD`
   const text = `AWS4-HMAC-SHA256\n${time}\n${day}/${rest.join('/')}\n${createHash('sha256').update(request).digest('hex')}`
   let key: string | Buffer = `AWS4${applicationKey}`
   for (const part of [day, ...rest, text]) key = createHmac('sha256', key).update(part!).digest()

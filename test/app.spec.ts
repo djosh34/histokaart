@@ -742,6 +742,32 @@ test.describe('updates', () => {
     expect(await app.saved()).toEqual(before)
     await expect(notice).toBeHidden()
   })
+
+  test('keeps the maps on the phone when they move to another bucket', async ({ app, site, context }) => {
+    await expect.poll(() => app.page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+    await app.idle(site.bucket)
+    site.bucket.log = []
+    Object.assign(site.bucket.access, { bucket: 'maps-elsewhere', keyID: 'SCWfake', applicationKey: 'new' })
+    site.install()
+    site.change('sw.js', code => code.replace(/[0-9a-f]{12}/, '$&2'))
+    await app.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await app.page.locator('#update-now').click()
+    const access = app.page.locator('#access')
+    await expect.poll(() => access.textContent().catch(() => '')).toContain('maps-elsewhere')
+    await app.shows(1900, 9)
+    await app.idle(site.bucket)
+    await app.page.close()
+
+    const later = new App(await context.newPage())
+    await later.page.goto(site.url)
+    await later.shows(1900, 9)
+    await later.idle(site.bucket)
+    expect(site.bucket.log, 'nothing is fetched again').toEqual([])
+    // What is not on the phone yet comes from the new bucket.
+    await later.chooseYear(1970)
+    await later.shows(1970, 9)
+    expect(site.bucket.images().length).toBeGreaterThan(0)
+  })
 })
 
 test('credits open over the update notice and end above the timeline', async ({ app }) => {
