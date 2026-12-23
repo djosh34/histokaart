@@ -16,7 +16,7 @@ The app is a folder of static files. There is no server. The page reads the buck
 | ---------------------------------------------- | -------------------------------------------------------------------------- |
 | `src/main.ts`                                  | Holds the year and the view, saves them and connects the parts             |
 | `src/input.ts`                                 | All fingers, on the map and on the timeline, and the glide after a release |
-| `src/map.ts`                                   | Draws the map and the grid, and decides when a new year is ready to show   |
+| `src/map.ts`                                   | Draws the map and the grid, and says which tiles are needed now and later  |
 | `src/timeline.ts`                              | The year tape                                                              |
 | `src/tiles.ts`                                 | Decides what to fetch and keeps it in memory                               |
 | `src/archive.ts`                               | Packs, images and sheets, from the phone or from the bucket                |

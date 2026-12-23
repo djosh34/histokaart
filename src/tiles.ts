@@ -13,6 +13,8 @@ type Task = { busy: boolean; failures: number; retryAt: number }
 type Entry<T> = Task & { value?: T }
 /** A pack with what is known about its images, by number. */
 type PackEntry = Entry<Pack | 'gap' | 'absent'> & { pictures?: Map<number, Picture> }
+/** A request, and what it is for. */
+type Run = { tasks: Task[]; since: number; abort: AbortController }
 /** An image in a pack. `on` says where it is, once that is known. */
 type Picture = Task & { key: string; name: string; pack: Pack; number: number; on?: 'phone' | 'bucket' }
 
@@ -20,6 +22,8 @@ type Picture = Task & { key: string; name: string; pack: Pack; number: number; o
 const PARALLEL = 6
 /** Everything outside the screen leaves connections free, so that a new screen never waits for one. */
 const PARALLEL_LATER = 3
+/** A normal request ends within this time. An older one that nobody needs any more makes room. */
+const STALE = 1000
 /** Preloading starts when nothing new was asked for during this time. */
 const CALM = 250
 /** Images this close together come with one request. Most of a request is waiting, the size hardly matters. */
@@ -43,7 +47,7 @@ export class Tiles {
   private later: Place[] = []
   private square = ''
   private calmAt = 0
-  private active = 0
+  private running = new Set<Run>()
   private timer = 0
   private changed: () => void
 
@@ -114,16 +118,20 @@ export class Tiles {
   /** Starts what can start now, in stages. Runs again after every request, and when something is due. */
   private pump() {
     clearTimeout(this.timer)
+    const now = Date.now()
     const due: number[] = []
+    this.cancelStale(due)
     if (this.show(this.screen, PARALLEL, due)) {
-      due.push(this.load(this.squares, this.square, PARALLEL, () => this.archive.sheets(this.square)))
+      due.push(
+        this.load(this.squares, this.square, PARALLEL, signal => this.archive.sheets(this.square, signal)),
+      )
       // Preloading waits until everything to draw is there and the map has come to rest.
       if (this.show(this.edge, PARALLEL_LATER, due) && this.isDone([...this.screen, ...this.edge])) {
         due.push(this.calmAt)
         if (this.calmAt <= Date.now()) this.preload(due)
       }
     }
-    const next = Math.min(...due.filter(time => time > Date.now()))
+    const next = Math.min(...due.filter(time => time > now))
     if (next < Number.POSITIVE_INFINITY) this.timer = window.setTimeout(() => this.pump(), next - Date.now())
   }
 
@@ -139,6 +147,18 @@ export class Tiles {
     due.push(...this.fetch(pictures, limit, true))
     const hasLeft = ({ on, busy, failures }: Picture) => on && (busy || failures > 0)
     return !places.some(place => this.lookup(place).state === 'loading') && pictures.every(hasLeft)
+  }
+
+  /** Requests are not cancelled at once, because that closes a connection and a new one takes long to open. */
+  private cancelStale(due: number[]) {
+    if (this.running.size < PARALLEL_LATER || this.isDone(this.screen)) return
+    const packs = this.screen.map(place => this.packs.get(nameOf(place)))
+    const needed = new Set<Task | undefined>([...packs, ...this.picturesOf(this.screen)])
+    for (const { tasks, since, abort } of this.running) {
+      if (tasks.some(task => needed.has(task))) continue
+      if (Date.now() - since > STALE) abort.abort()
+      else due.push(since + STALE + 1)
+    }
   }
 
   private preload(due: number[]) {
@@ -172,7 +192,9 @@ export class Tiles {
 
   private loadPacks(places: Place[], limit: number): number[] {
     const names = new Set(places.map(nameOf))
-    return Array.from(names, name => this.load(this.packs, name, limit, () => this.archive.pack(name)))
+    return Array.from(names, name =>
+      this.load(this.packs, name, limit, signal => this.archive.pack(name, signal)),
+    )
   }
 
   /** Loads something unless it is there, on its way or waiting for its retry. Returns when to look again. */
@@ -180,14 +202,14 @@ export class Tiles {
     entries: Map<string, Entry<T>>,
     name: string,
     limit: number,
-    read: () => Promise<T>,
+    read: (signal: AbortSignal) => Promise<T>,
   ): number {
     const entry: Entry<T> = entries.get(name) ?? task()
-    if (entry.value !== undefined || entry.busy || this.active >= limit) return Number.POSITIVE_INFINITY
+    if (entry.value !== undefined || entry.busy || this.running.size >= limit) return Number.POSITIVE_INFINITY
     if (entry.retryAt > Date.now()) return entry.retryAt
     entries.set(name, entry)
-    this.run([entry], async () => {
-      entry.value = await read()
+    this.run([entry], async signal => {
+      entry.value = await read(signal)
     })
     return Number.POSITIVE_INFINITY
   }
@@ -210,11 +232,11 @@ export class Tiles {
     if (pictures.some(({ on }) => !on)) return []
     const idle = pictures.filter(({ busy, on }) => !busy && on === 'bucket')
     for (const range of rangesOf(idle.filter(({ retryAt }) => retryAt <= Date.now()))) {
-      if (this.active >= limit) break
+      if (this.running.size >= limit) break
       const { name, pack, number: first } = range[0]!
       const last = range.at(-1)!.number
-      this.run(range, async () => {
-        const files = await this.archive.fetch(name, pack, first, last)
+      this.run(range, async signal => {
+        const files = await this.archive.fetch(name, pack, first, last, signal)
         // What lies in between came along. It belongs to a place or a year nearby.
         for (const number of files.keys()) {
           const picture = this.packs.get(name)?.pictures?.get(number)
@@ -242,15 +264,18 @@ export class Tiles {
     this.changed()
   }
 
-  private run(tasks: Task[], work: () => Promise<void>) {
-    this.active++
+  private run(tasks: Task[], work: (signal: AbortSignal) => Promise<void>) {
+    const run = { tasks, since: Date.now(), abort: new AbortController() }
+    this.running.add(run)
     for (const task of tasks) task.busy = true
-    work()
+    work(run.abort.signal)
       .then(
         () => {
           for (const task of tasks) task.failures = 0
         },
         () => {
+          // Making room for another request is not a failure.
+          if (run.abort.signal.aborted) return
           for (const task of tasks) {
             task.failures++
             task.retryAt = Date.now() + Math.min(30_000, 1000 * 2 ** task.failures)
@@ -258,7 +283,7 @@ export class Tiles {
         },
       )
       .finally(() => {
-        this.active--
+        this.running.delete(run)
         for (const task of tasks) task.busy = false
         this.changed()
         this.pump()

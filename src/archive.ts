@@ -19,12 +19,12 @@ export class Archive {
   }
 
   /** The tables of a pack. `gap`: the source has no maps there. `absent`: they are not copied yet. */
-  async pack(name: string): Promise<Pack | 'gap' | 'absent'> {
+  async pack(name: string, signal: AbortSignal): Promise<Pack | 'gap' | 'absent'> {
     const kept = await stored(name)
     if (kept && !kept.byteLength) return 'gap'
     const tables = kept && tablesOf(kept)
     if (tables) return tables
-    let head = await this.read(name, 0, HEAD - 1)
+    let head = await this.read(name, signal, 0, HEAD - 1)
     if (!head) {
       // A missing pack says nothing until its level is finished. After that it is a gap, and an empty file marks it.
       if (!(await this.finished()).includes(Number(name.split('/')[0]))) return 'absent'
@@ -32,7 +32,7 @@ export class Archive {
       return 'gap'
     }
     const size = readPack(head)
-    if (typeof size === 'number') head = await this.read(name, 0, size - 1)
+    if (typeof size === 'number') head = await this.read(name, signal, 0, size - 1)
     const pack = head && tablesOf(head)
     if (!pack) throw new Error('Short pack')
     store(name, head!)
@@ -51,9 +51,10 @@ export class Archive {
     { offsets }: Pack,
     first: number,
     last: number,
+    signal: AbortSignal,
   ): Promise<Map<number, ArrayBuffer>> {
     const start = offsets[first]!
-    const bytes = await this.read(name, start, offsets[last + 1]! - 1)
+    const bytes = await this.read(name, signal, start, offsets[last + 1]! - 1)
     if (!bytes) throw new Error('The pack is gone')
     const files = new Map<number, ArrayBuffer>()
     for (let number = first; number <= last; number++) {
@@ -66,9 +67,9 @@ export class Archive {
   }
 
   /** The map sheets that touch a square of level 8 tiles. */
-  async sheets(name: string): Promise<Sheet[]> {
+  async sheets(name: string, signal: AbortSignal): Promise<Sheet[]> {
     const kept = await stored(`sheets/${name}`)
-    const file = kept ?? (await this.read(`sheets/${name}.json`))
+    const file = kept ?? (await this.read(`sheets/${name}.json`, signal))
     if (!file) return []
     const { sheets } = JSON.parse(new TextDecoder().decode(file))
     if (!kept) store(`sheets/${name}`, file)
@@ -96,8 +97,9 @@ export class Archive {
     }
   }
 
-  private read(name: string, first?: number, last?: number) {
-    return this.bucket.read(ROOT + name, AbortSignal.timeout(TIMEOUT), first, last)
+  private read(name: string, signal?: AbortSignal, first?: number, last?: number) {
+    const late = AbortSignal.timeout(TIMEOUT)
+    return this.bucket.read(ROOT + name, signal ? AbortSignal.any([signal, late]) : late, first, last)
   }
 }
 

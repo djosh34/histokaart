@@ -258,6 +258,17 @@ test.describe('images', () => {
     await expect.poll(() => app.colourAt(195, 422), { timeout: 3000 }).toEqual(colourOf(1940, 9))
   })
 
+  test('requests for an earlier year that hang do not hold back the next one', async ({ app, site }) => {
+    await app.idle(site.bucket)
+    site.bucket.onImage = ({ edition }) => {
+      if (edition === 1961) return new Promise(() => {})
+    }
+    await app.chooseYear(1970)
+    await app.page.waitForTimeout(500)
+    await app.chooseYear(1940)
+    await expect.poll(() => app.colourAt(195, 422), { timeout: 4000 }).toEqual(colourOf(1940, 9))
+  })
+
   test('a storage that hangs does not keep the map away', async ({ page, site }) => {
     await page.addInitScript(() => {
       Cache.prototype.match = () => new Promise(() => {})
