@@ -69,13 +69,24 @@ export class Tiles {
     if (typeof pack === 'string') return { state: pack }
     const number = imageIn(pack, place.row, place.column, place.year)
     if (number === undefined) return { state: 'gap' }
-    entry!.pictures ??= new Map()
-    let picture = entry!.pictures.get(number)
+    return { state: 'known', picture: this.pictureOf(entry!, name, pack, number) }
+  }
+
+  private pictureOf(entry: PackEntry, name: string, pack: Pack, number: number): Picture {
+    entry.pictures ??= new Map()
+    let picture = entry.pictures.get(number)
     if (!picture) {
-      picture = { ...task(), key: `${name}/${number}`, name, pack, number }
-      entry!.pictures.set(number, picture)
+      picture = {
+        ...task(),
+        key: `${name}/${number}`,
+        name,
+        pack,
+        number,
+        on: pack.isNew ? 'bucket' : undefined,
+      }
+      entry.pictures.set(number, picture)
     }
-    return { state: 'known', picture }
+    return picture
   }
 
   find(place: Place): Found {
@@ -266,10 +277,8 @@ export class Tiles {
           throw error
         })
         // What lies in between came along. It belongs to a place or a year nearby.
-        for (const number of files.keys()) {
-          const picture = this.packs.get(name)?.pictures?.get(number)
-          if (picture) picture.on = 'phone'
-        }
+        const entry = this.packs.get(name)
+        if (entry) for (const number of files.keys()) this.pictureOf(entry, name, pack, number).on = 'phone'
         await Promise.all(
           range.map(async picture => {
             const file = files.get(picture.number)

@@ -48,7 +48,7 @@ const FADE = 160
 /** Another map comes on screen when the choice has not changed for this long. Passing by a map does not show it. */
 const REST = 100
 /** While the map moves, the request is for where it will be after this long. */
-const LEAD = 300
+const LEAD = 400
 /** What loads within this time needs no words. */
 const PATIENCE = 600
 /** Years to preload around the chosen one, nearest first. Many of them share their images. */
@@ -69,6 +69,7 @@ export function mountMap(
   let density = 1
   let frame = 0
   let fetching = 0
+  let fetchedAt = 0
   /** Metres per millisecond, and when that was. */
   let speed = { x: 0, y: 0, time: Number.NEGATIVE_INFINITY }
   let timer = 0
@@ -177,6 +178,7 @@ export function mountMap(
   function fetchNow() {
     clearTimeout(fetching)
     fetching = 0
+    fetchedAt = performance.now()
     const { year, zoom } = state
     const wanted = levels()
     const level = wanted.at(-1)!
@@ -208,7 +210,7 @@ export function mountMap(
 
   /** While the map moves this runs some ten times a second. */
   function fetchSoon() {
-    fetching ||= window.setTimeout(fetchNow, REST)
+    fetching ||= window.setTimeout(fetchNow, fetchedAt + REST - performance.now())
   }
 
   /** The year or the view is final for now, so get what is missing. */
