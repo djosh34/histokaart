@@ -61,8 +61,9 @@ class Amsterdam(unittest.TestCase):
         self.replies(Reply(ETag='"other"'), Reply(ETag=f'"{md5}"'))
         self.assertEqual(self.bucket.put('tile', b'map'), (3, md5))
         self.replies(*[Reply(ETag='"other"')] * 5)
-        with self.assertRaisesRegex(b.Stop, 'keeps arriving damaged'):
+        with self.assertRaisesRegex(b.Stop, 'keeps arriving damaged') as damaged:
             self.bucket.put('tile', b'map')
+        self.assertNotIsInstance(damaged.exception, b.Retry)
 
     def test_list_reads_all_pages_and_refuses_another_class(self):
         self.replies(listing(('a', b.CLASS), more='next'), listing(('b', b.CLASS)))
