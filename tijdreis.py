@@ -24,6 +24,7 @@ HOST = 'tiles.arcgis.com'
 TILE = '/tiles/nSZVuSZjHpEZZbRo/arcgis/rest/services/Historische_tijdreis_{}/MapServer/tile/{}/{}/{}'
 SHARED = {1816: 1819, 1823: 1829, 1830: 1835, 1836: 1849}   # these years share one service
 LEVELS = range(12)
+SHARED_LEVELS = 8   # up to here a map in one year makes the tile wanted for every year
 START = [(r, c) for r in range(35, 39) for c in range(35, 39)]   # level 0, far beyond every service
 X0, Y0, SIZE0 = -30515500, 31112400, 256 * 3251.206502413005     # RD New, EPSG:28992
 AMSTERDAM = 121700, 487400
@@ -229,25 +230,37 @@ class Progress:
         return {pack_name(*row[:3]): row[3:] for row in rows}
 
 
+def maps(progress, z):
+    """Tiles that hold a map: position to a bit per service."""
+    for prow, pcol, codes in progress.level(z):
+        for tile in range(64):
+            part = codes[tile * len(SERVICES):(tile + 1) * len(SERVICES)]
+            bits = sum(1 << s for s, code in enumerate(part) if code >= IMAGE)
+            if bits:
+                yield prow * 8 + tile // 8, pcol * 8 + tile % 8, bits
+
+
 def wanted(progress, z):
     """Tiles to request at a level: position to a bit per service.
 
     A tile is wanted when its parent, or a neighbour of that parent, holds a map. Blank sea and
-    foreign land around the maps would otherwise take most of the requests.
+    foreign land around the maps would otherwise take most of the requests. Some services lack a
+    level, such as 0 and 1 for 1924. So up to level 8 a map in one service counts for all of them,
+    and below that a map two levels up counts too.
     """
     everything = (1 << len(SERVICES)) - 1
     if z == 0:
         return dict.fromkeys(START, everything)
     want = {}
-    for prow, pcol, codes in progress.level(z - 1):
-        for tile in range(64):
-            part = codes[tile * len(SERVICES):(tile + 1) * len(SERVICES)]
-            bits = sum(1 << s for s, code in enumerate(part) if code >= IMAGE)
-            if not bits:
-                continue
-            row, col = 2 * (prow * 8 + tile // 8), 2 * (pcol * 8 + tile % 8)
-            for r in range(row - 2, row + 4):
-                for c in range(col - 2, col + 4):
+    for row, col, bits in maps(progress, z - 1):
+        bits = everything if z <= SHARED_LEVELS else bits
+        for r in range(2 * row - 2, 2 * row + 4):
+            for c in range(2 * col - 2, 2 * col + 4):
+                want[r, c] = want.get((r, c), 0) | bits
+    if z > SHARED_LEVELS:
+        for row, col, bits in maps(progress, z - 2):
+            for r in range(4 * row, 4 * row + 4):
+                for c in range(4 * col, 4 * col + 4):
                     want[r, c] = want.get((r, c), 0) | bits
     return want
 

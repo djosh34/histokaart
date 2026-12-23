@@ -82,11 +82,27 @@ class Copy(unittest.TestCase):
                 for col in range(36 << z, 37 << z):
                     for s in range(3):
                         self.assertEqual(self.lookup(s, z, row, col), self.esri.tile(s, z, row, col))
-                    self.assertEqual(self.lookup(3, z, row, col), 0 if z == 0 else 1)
+                    self.assertEqual(self.lookup(3, z, row, col), 0)
         self.assertEqual([self.lookup(0, 0, 36, c) for c in (35, 37)], [2, 3])
         self.assertEqual(self.lookup(0, 0, 38, 36), 0)
         t.check(self.esri, self.bucket, self.progress, samples=50)
         self.assertIn('tiles/v1/manifest.json', self.bucket.files)
+
+    def test_missing_level_does_not_hide_deeper_maps(self):
+        tile = self.esri.tile
+        for shared, hole in (2, 0), (0, 1):
+            self.path = self.path.with_name(f'{shared}.db')
+            self.bucket = Bucket()
+            blank = lambda s, z, *p: CLEAR if (s, z) == (2, hole) else tile(s, z, *p)
+            with patch.object(t, 'SHARED_LEVELS', shared), patch.object(self.esri, 'tile', blank):
+                self.run_copy()
+            self.assertEqual(self.lookup(2, 2, 146, 146), tile(2, 2, 146, 146))
+
+    def test_services_without_a_map_are_skipped(self):
+        with patch.object(t, 'SHARED_LEVELS', 0):
+            self.run_copy()
+        self.assertEqual(self.lookup(3, 2, 146, 146), 1)
+        self.assertFalse(any(p[0] == 3 and p[1] > 0 for p in self.esri.asked))
 
     def test_identical_images_are_requested_and_stored_once(self):
         with patch.object(t.random, 'random', return_value=1):
