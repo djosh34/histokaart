@@ -203,18 +203,22 @@ export function mountMap(
       complete !== places && complete[0]?.year === shownYear && !stamp ? complete.filter(isOnScreen) : []
     // Zooming can lead to another map series. The two would make a patchwork, so the new one waits until it is whole.
     const beneath = under[0] ?? coarserOf(places[0]!)
-    const isOther = beneath && seriesFor(shownYear, beneath.level) !== seriesFor(shownYear, next.level)
+    const coming = bestLevel(places[0]!).level
+    const isOther = beneath && seriesFor(shownYear, beneath.level) !== seriesFor(shownYear, coming)
     const waits = arriving.state === 'loading' && patient && isOther
     const missing = places.filter(place => !isGap(place) && (waits || tiles.find(place).state !== 'ready'))
     drawGrid()
-    // Coarse to fine, because a coarse tile also covers the places of finer ones.
     const coarser = missing.map(coarserOf).filter(place => place !== undefined)
-    drawInside(missing, [...coarser.sort((a, b) => a.level - b.level), ...under])
+    const picture = [...coarser, ...under].map(bestLevel)
+    // Coarse to fine, because a coarse tile also covers the places of finer ones. While another series is on its way,
+    // the old picture stays on top.
+    if (!waits) picture.sort((a, b) => a.level - b.level)
+    drawInside(missing, picture)
     if (!waits) for (const place of places) drawTile(place)
 
     const visible = places.some(canDraw) || under.length > 0
     const middle = places[0]!
-    let level = next.level
+    let level = bestLevel(next.places[0]!).level
     // The label names what lies in the middle. For a year that is still on its way, that is the map that will.
     if (shownYear === state.year && !isGap(middle)) {
       const top = waits || !isReady(middle) ? (under.find(isInMiddle) ?? coarserOf(middle)) : middle
@@ -260,7 +264,7 @@ export function mountMap(
     }
     context.clip()
     const drawn = new Set<string>()
-    for (const place of picture.map(bestLevel)) {
+    for (const place of picture) {
       const key = `${place.level}/${place.row}/${place.column}`
       if (!drawn.has(key)) drawTile(place)
       drawn.add(key)

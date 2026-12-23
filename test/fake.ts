@@ -84,7 +84,13 @@ export class FakeBucket {
   /** Sends something else than an image. */
   damaged = false
   /** Lets a test hold back an image. */
-  onImage: (image: { edition: number; column: number; number: number }) => void | Promise<void> = () => {}
+  onImage: (image: {
+    level: number
+    edition: number
+    row: number
+    column: number
+    number: number
+  }) => void | Promise<void> = () => {}
   access: Access = {
     endpoint: '',
     region: 'eu-central-003',
@@ -137,7 +143,10 @@ export class FakeBucket {
       ).indexOf(first)
       this.log.push(`${name} image ${number}`)
       const tile = Math.floor(number / EDITION_COUNT)
+      const row = Number(name.split(/[/-]/)[1]) * 8 + (tile >> 3)
       await this.onImage({
+        level,
+        row,
         edition: EDITIONS[number % EDITION_COUNT]!,
         column: column * 8 + (tile % 8),
         number,

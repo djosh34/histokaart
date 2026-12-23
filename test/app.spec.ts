@@ -1,4 +1,4 @@
-import { columnAt, metresPerPixel } from '../src/catalog.ts'
+import { columnAt, metresPerPixel, rowAt } from '../src/catalog.ts'
 import { App, expect, test } from './app.ts'
 import { colourOf, GAPS, stripes } from './fake.ts'
 
@@ -145,6 +145,29 @@ test.describe('fingers', () => {
     await expect(app.page.locator('#tab')).toHaveText('1912')
     await app.shows(1912, 9)
   })
+
+  for (const interrupt of ['a touch on the map', 'leaving the app'])
+    test(`${interrupt} ends the roll after a tap on the tape`, async ({ app }) => {
+      await app.finger(1, 'down', 195 + 20 * 8, YEAR_BAND)
+      // One call into the page, so that the roll of 0.3 seconds is still going on.
+      const year = await app.page.evaluate(async leave => {
+        const stage = document.getElementById('stage')!
+        const finger = { pointerId: 1, isPrimary: true, bubbles: true }
+        stage.dispatchEvent(new PointerEvent('pointerup', { ...finger, clientX: 195 + 20 * 8, clientY: 800 }))
+        await new Promise(done => setTimeout(done, 80))
+        if (leave) document.dispatchEvent(new Event('visibilitychange'))
+        else {
+          const map = document.getElementById('map')!
+          map.dispatchEvent(new PointerEvent('pointerdown', { ...finger, clientX: 200, clientY: 300 }))
+          stage.dispatchEvent(new PointerEvent('pointerup', { ...finger, clientX: 200, clientY: 300 }))
+        }
+        return document.getElementById('tab')!.textContent
+      }, interrupt === 'leaving the app')
+      expect(Number(year)).toBeLessThan(1920)
+      await app.drag([200, 300], [260, 300])
+      await app.page.waitForTimeout(400)
+      await expect(app.page.locator('#tab')).toHaveText(year!)
+    })
 
   test('a flick glides on and a touch stops it', async ({ app }) => {
     const before = await app.saved()
@@ -320,6 +343,47 @@ test.describe('images', () => {
     await later.shows(1900, 9)
   })
 
+  test('a sharper lower level wins from the map before the zoom, also when a neighbour is stuck', async ({
+    page,
+    site,
+  }) => {
+    site.bucket.onPack = (level, pack) => (level === 9 ? undefined : pack)
+    await page.addInitScript(() => {
+      const view = { year: 1900, x: 121_700, y: 487_400, zoom: 5 }
+      localStorage.setItem('histokaart', JSON.stringify(view))
+    })
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 5)
+    const middle = Math.floor(rowAt(487_400, 8))
+    site.bucket.onImage = ({ level, row }) => {
+      if (level === 8 && row !== middle) return new Promise(() => {})
+    }
+    for (let i = 0; i < 2; i++) {
+      await app.finger(1, 'down', 195, 372)
+      await app.finger(2, 'down', 195, 472)
+      await app.finger(1, 'move', 195, 222)
+      await app.finger(2, 'move', 195, 622)
+      await app.finger(1, 'up', 195, 222)
+      await app.finger(2, 'up', 195, 622)
+    }
+    await expect.poll(() => app.colourAt(195, 422)).toEqual(colourOf(1900, 8))
+  })
+
+  test('while a year loads, the label names a map that can come, not one from a missing level', async ({
+    page,
+    site,
+  }) => {
+    site.bucket.onPack = (level, pack) => (level === 9 ? undefined : pack)
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 8)
+    site.bucket.onImage = () => new Promise(() => {})
+    await app.chooseYear(1903)
+    await expect(page.locator('#note')).toHaveText('1903 laadt, nog 1900')
+    await expect(page.locator('#series')).not.toHaveText('Bonnebladen')
+  })
+
   test('a place that is copied later appears when the app comes back to the front', async ({
     page,
     site,
@@ -347,7 +411,7 @@ test.describe('images', () => {
     })
     await offline.page.goto(site.url)
     await offline.shows(1900, 9)
-    await expect(offline.page.locator('#note')).toHaveText('geen verbinding')
+    await expect(offline.page.locator('#note')).toHaveText('kaart uit 1894, geen verbinding')
     await site.start()
   })
 

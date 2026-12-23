@@ -50,6 +50,7 @@ export function mountTimeline(
 
   function scrub(dx: number) {
     cancelAnimationFrame(landing)
+    landing = 0
     set(position - dx / YEAR_WIDTH)
   }
 
@@ -61,9 +62,17 @@ export function mountTimeline(
     const step = (now: number) => {
       const part = Math.min(1, Math.max(0, (now - start) / duration))
       set(from + (to - from) * part * (2 - part))
-      if (part < 1) landing = requestAnimationFrame(step)
+      landing = part < 1 ? requestAnimationFrame(step) : 0
     }
     if (from !== to) step(start)
+  }
+
+  /** Ends a roll on the year it has reached. */
+  function stop() {
+    if (!landing) return
+    cancelAnimationFrame(landing)
+    landing = 0
+    set(year)
   }
 
   /** Rolls to the year at a place on the screen. */
@@ -74,5 +83,5 @@ export function mountTimeline(
   }
 
   new ResizeObserver(arrangeLabels).observe(band)
-  return { set, scrub, land, pick }
+  return { set, scrub, land, pick, stop }
 }

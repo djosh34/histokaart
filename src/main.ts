@@ -59,7 +59,7 @@ function describe({ year, level, sheet, visible, state: progress }: Shown) {
   const old = year === state.year ? '' : `, nog ${year}`
   let note = date
   if (progress === 'loading') note = `${date || state.year} laadt${old || '…'}`
-  if (progress === 'failed') note = `geen verbinding${old}`
+  if (progress === 'failed') note = old || !date ? `geen verbinding${old}` : `${date}, geen verbinding`
   setText('note', visible ? note : '')
 }
 function setText(id: string, text: string) {
@@ -87,6 +87,7 @@ timeline.set(state.year)
 const input = mountInput(element('stage'), surfaceAt, {
   touch: () => {
     credits.open = false
+    timeline.stop()
   },
   pan: (dx, dy) => {
     map.pan(dx, dy)
@@ -129,6 +130,7 @@ band.addEventListener('keydown', event => {
 addEventListener('online', map.resume)
 addEventListener('pagehide', save)
 document.addEventListener('visibilitychange', () => {
+  timeline.stop()
   if (document.hidden) save()
   else map.resume()
 })
