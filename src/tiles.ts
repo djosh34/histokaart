@@ -1,5 +1,5 @@
 /** Fetches tables and images, and keeps in memory what the screen needs. The map says what it wants, now and later. */
-import { type Archive, decode } from './archive.ts'
+import { type Archive, decode, TIMEOUT } from './archive.ts'
 import { BLOCK, columnAt, rowAt, type Sheet } from './catalog.ts'
 import { imageIn, type Pack } from './pack.ts'
 import { isStored } from './store.ts'
@@ -272,6 +272,11 @@ export class Tiles {
   private run(tasks: Task[], work: (signal: AbortSignal) => Promise<void>, isLater: boolean) {
     const run = { tasks, since: Date.now(), abort: new AbortController() }
     this.running.add(run)
+    let isLate = false
+    const timer = setTimeout(() => {
+      isLate = true
+      run.abort.abort()
+    }, TIMEOUT)
     for (const task of tasks) task.busy = true
     work(run.abort.signal)
       .then(
@@ -280,7 +285,7 @@ export class Tiles {
         },
         () => {
           // Making room for another request is not a failure.
-          if (run.abort.signal.aborted) return
+          if (run.abort.signal.aborted && !isLate) return
           // The screen may want the same images. It should not wait because preloading failed.
           if (isLater) {
             this.calmAt = Date.now() + REST
@@ -293,6 +298,7 @@ export class Tiles {
         },
       )
       .finally(() => {
+        clearTimeout(timer)
         this.running.delete(run)
         for (const task of tasks) task.busy = false
         this.changed()

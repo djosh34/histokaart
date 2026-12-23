@@ -37,7 +37,8 @@ async function find(name: string): Promise<Response | undefined> {
   return older
 }
 
-function inTime<T>(reading: Promise<T>): Promise<T | undefined> {
+/** What the phone answers, or undefined when that fails or takes too long. */
+export function inTime<T>(reading: Promise<T>): Promise<T | undefined> {
   const late = new Promise<undefined>(done => setTimeout(done, PATIENCE, undefined))
   return Promise.race([reading, late]).catch(() => undefined)
 }

@@ -7,6 +7,16 @@ const SCALE = metresPerPixel(9)
 const YEAR_BAND = 800
 
 test.describe('opening', () => {
+  test('works on the oldest Safari that the build is for', async ({ page, site }) => {
+    // These came with Safari 17.4.
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(AbortSignal, 'any')
+      Reflect.deleteProperty(Promise, 'withResolvers')
+    })
+    await page.goto(site.url)
+    await new App(page).shows(1900, 9)
+  })
+
   test('starts in Amsterdam in 1900 and names the sheet that is on show', async ({ app }) => {
     await expect(app.page.locator('#tab')).toHaveText('1900')
     await expect(app.page.locator('#series')).toHaveText('Bonnebladen')
@@ -305,6 +315,18 @@ test.describe('images', () => {
       (await Promise.all([80, 195, 310].map(x => app.colourAt(x, 422)))).map(colour => colour.join())
     await expect.poll(colours).toContain(colourOf(1900, 9).join())
     site.bucket.onBytes = bytes => bytes
+    await app.shows(1900, 9)
+  })
+
+  test('an image that never finishes decoding does not keep the others away', async ({ app, site }) => {
+    await app.idle(site.bucket)
+    await app.page.addInitScript(() => {
+      const decode = window.createImageBitmap
+      let count = 0
+      window.createImageBitmap = ((file: Blob) =>
+        count++ ? decode(file) : new Promise(() => {})) as typeof createImageBitmap
+    })
+    await app.page.reload()
     await app.shows(1900, 9)
   })
 

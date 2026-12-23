@@ -2,13 +2,13 @@
 import type { Bucket } from './bucket.ts'
 import type { Sheet } from './catalog.ts'
 import { type Pack, readPack } from './pack.ts'
-import { store, stored } from './store.ts'
+import { inTime, store, stored } from './store.ts'
 
 const ROOT = 'tiles/v1/'
 /** Holds the tables of nearly every pack. */
 const HEAD = 40 * 1024
 /** A request that takes longer than this has failed. */
-const TIMEOUT = 15_000
+export const TIMEOUT = 15_000
 
 export class Archive {
   private bucket: Bucket
@@ -42,7 +42,7 @@ export class Archive {
   /** An image that is on the phone. Undefined when it is not, or when it is damaged. */
   async image(name: string, number: number): Promise<ImageBitmap | undefined> {
     const file = await stored(`${name}/${number}`)
-    return file && decode(file).catch(() => undefined)
+    return file && inTime(decode(file))
   }
 
   /** Fetches the images `first` through `last` of a pack with one request, and stores them on the phone. Skips damaged ones. */
@@ -97,9 +97,8 @@ export class Archive {
     }
   }
 
-  private read(name: string, signal?: AbortSignal, first?: number, last?: number) {
-    const late = AbortSignal.timeout(TIMEOUT)
-    return this.bucket.read(ROOT + name, signal ? AbortSignal.any([signal, late]) : late, first, last)
+  private read(name: string, signal = AbortSignal.timeout(TIMEOUT), first?: number, last?: number) {
+    return this.bucket.read(ROOT + name, signal, first, last)
   }
 }
 
