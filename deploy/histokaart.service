@@ -1,0 +1,22 @@
+[Unit]
+Description=Histokaart app and map images
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/node /srv/histokaart/host/main.ts /srv/histokaart/dist 8320
+LoadCredentialEncrypted=histokaart-read:/etc/credstore.encrypted/histokaart-read
+DynamicUser=yes
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

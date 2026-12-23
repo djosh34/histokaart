@@ -1,0 +1,128 @@
+/** Holds the one record of what the user is looking at and connects the parts. */
+import './style.css'
+import { dateOf, FIRST_YEAR, LAST_YEAR, seriesFor } from './catalog.ts'
+import { mountInput } from './input.ts'
+import { mountMap, type Shown } from './map.ts'
+import { mountTimeline } from './timeline.ts'
+import { watchForUpdates } from './update.ts'
+
+const SAVED = 'histokaart'
+/** A tape that rests this long on a year has chosen it. */
+const PAUSE = 150
+
+const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const band = element('band')
+const credits = element<HTMLDetailsElement>('credits')
+const canvas = element<HTMLCanvasElement>('map')
+
+/** Where people start: Amsterdam in 1900. After that, wherever they were last. */
+const state = { year: 1900, x: 121_700, y: 487_400, zoom: 9 }
+try {
+  const saved = JSON.parse(localStorage.getItem(SAVED) ?? '{}')
+  for (const key of ['year', 'x', 'y', 'zoom'] as const)
+    if (Number.isFinite(saved[key])) state[key] = saved[key]
+} catch {
+  // Unreadable or blocked storage: start at the default.
+}
+state.year = Math.min(LAST_YEAR, Math.max(FIRST_YEAR, Math.round(state.year)))
+
+function save() {
+  clearTimeout(saving)
+  try {
+    localStorage.setItem(SAVED, JSON.stringify(state))
+  } catch {
+    // Private windows can refuse storage. The map works without it.
+  }
+}
+let saving = 0
+function saveSoon() {
+  clearTimeout(saving)
+  saving = window.setTimeout(save, 300)
+}
+
+const WAITING: Record<Shown['state'], [first: string, note: string]> = {
+  ready: ['', ''],
+  loading: ['Kaart laadt…', 'laadt…'],
+  failed: ['Geen verbinding', 'geen verbinding'],
+  gap: ['Geen kaart op deze plek', ''],
+  absent: ['Nog niet in het archief', ''],
+}
+
+/** Names the map that is on screen, which is not always the one that was asked for. */
+function describe({ year, level, sheet, visible, state: progress }: Shown) {
+  const [first, waiting] = WAITING[progress]
+  const notes = []
+  if (visible && year !== state.year) notes.push(`nog kaartlaag ${year}`, waiting)
+  else if (visible) notes.push(sheet ? dateOf(sheet, year) : '', progress === 'failed' ? waiting : '')
+  setText('series', visible ? (sheet?.series ?? seriesFor(year, level)) : first)
+  setText('note', notes.filter(Boolean).join(', '))
+}
+function setText(id: string, text: string) {
+  const target = element(id)
+  if (target.textContent !== text) target.textContent = text
+}
+
+const map = mountMap(canvas, state, describe)
+
+let pausing = 0
+const timeline = mountTimeline(band, element('tape'), element('tab'), year => {
+  state.year = year
+  map.redraw()
+  clearTimeout(pausing)
+  pausing = window.setTimeout(chooseYear, PAUSE)
+})
+function chooseYear() {
+  save()
+  map.commit()
+}
+timeline.set(state.year)
+
+const input = mountInput(element('stage'), surfaceAt, {
+  touch: () => {
+    credits.open = false
+  },
+  pan: (dx, dy) => {
+    map.pan(dx, dy)
+    saveSoon()
+  },
+  zoom: (factor, x, y) => {
+    map.zoom(factor, x, y)
+    saveSoon()
+  },
+  scrub: timeline.scrub,
+  settle: surface => {
+    if (surface === 'year') timeline.land()
+    else map.commit()
+  },
+})
+function surfaceAt(target: Element) {
+  if (target === canvas) return 'map'
+  if (target.closest('#band, #tab')) return 'year'
+}
+
+const KEYS: Record<string, number> = {
+  ArrowLeft: -1,
+  ArrowDown: -1,
+  ArrowRight: 1,
+  ArrowUp: 1,
+  PageDown: -10,
+  PageUp: 10,
+  Home: -999,
+  End: 999,
+}
+band.addEventListener('keydown', event => {
+  const step = KEYS[event.key]
+  if (!step) return
+  event.preventDefault()
+  input.stop()
+  timeline.set(state.year + step)
+})
+
+addEventListener('online', map.resume)
+addEventListener('offline', map.redraw)
+addEventListener('pagehide', save)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) save()
+  else map.resume()
+})
+watchForUpdates(element('update'), element('update-now'), element('update-later'), save)

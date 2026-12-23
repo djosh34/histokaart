@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Builds the app and installs it on this host. A failed build leaves the running version alone.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+npm ci
+npm run build
+sudo install -d /srv/histokaart
+sudo rsync -a --delete dist host src package.json /srv/histokaart/
+sudo install -m 644 deploy/histokaart.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable histokaart.service
+sudo systemctl restart histokaart.service

@@ -1,0 +1,300 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { columnAt, metresPerPixel } from '../src/catalog.ts'
+import { App, expect, test } from './app.ts'
+import { EDITIONS } from './fake.ts'
+
+/** Metres that one screen pixel covers at the zoom the app starts with. */
+const SCALE = metresPerPixel(9)
+const YEAR_BAND = 800
+
+test.describe('opening', () => {
+  test('starts in Amsterdam in 1900 and names the sheet that is on show', async ({ app }) => {
+    await expect(app.page.locator('#tab')).toHaveText('1900')
+    await expect(app.page.locator('#series')).toHaveText('Bonneblad 348')
+    await expect(app.page.locator('#note')).toHaveText('kaart uit 1894')
+  })
+
+  test('a second visit shows the same map without fetching an image again', async ({
+    app,
+    host,
+    context,
+  }) => {
+    await app.drag([200, 300], [120, 400])
+    await app.chooseYear(1905)
+    await app.shows(1905, 9)
+    const before = await app.saved()
+    await app.page.close()
+
+    // This visit goes through the service worker. The first one started without it.
+    const second = new App(await context.newPage())
+    await second.page.goto(host.url)
+    await second.shows(1905, 9)
+    await second.page.waitForTimeout(500)
+    await second.page.close()
+
+    host.archive.log = []
+    const third = new App(await context.newPage())
+    await third.page.goto(host.url)
+    await third.shows(1905, 9)
+    await third.page.waitForTimeout(500)
+    expect(await third.saved()).toEqual(before)
+    expect(host.archive.log).toEqual([])
+  })
+
+  test('opens without the host once the map was seen', async ({ app, host, context }) => {
+    await app.page.reload()
+    await app.shows(1900, 9)
+    await app.page.waitForTimeout(500)
+    await app.page.close()
+    await host.stop()
+    const offline = new App(await context.newPage())
+    await offline.page.goto(host.url)
+    await offline.shows(1900, 9)
+    await expect(offline.page.locator('#note')).toHaveText('kaart uit 1894')
+    await host.start()
+  })
+})
+
+test.describe('fingers', () => {
+  test('one finger pans the distance it moves', async ({ app }) => {
+    const before = await app.saved()
+    await app.drag([200, 300], [280, 260])
+    const after = await app.saved()
+    expect(after.x).toBeCloseTo(before.x - 80 * SCALE, 3)
+    expect(after.y).toBeCloseTo(before.y - 40 * SCALE, 3)
+    expect(after).toMatchObject({ zoom: 9, year: 1900 })
+  })
+
+  test('a finger that was never reported as lifted does not turn the next pan into a zoom', async ({
+    app,
+  }) => {
+    await app.finger(1, 'down', 100, 300)
+    await app.finger(2, 'down', 250, 500)
+    await app.finger(2, 'move', 260, 520)
+    const before = await app.saved()
+    // Both releases are lost. The next touch is a new primary finger.
+    await app.finger(3, 'down', 200, 300, true)
+    await app.finger(3, 'move', 280, 300, true)
+    const after = await app.saved()
+    expect(after.zoom).toBe(before.zoom)
+    expect(after.x).toBeCloseTo(before.x - 80 * metresPerPixel(before.zoom), 3)
+  })
+
+  test('leaving the app during a pinch or a year drag leaves nothing behind', async ({ app }) => {
+    for (const start of [300, YEAR_BAND]) {
+      await app.finger(1, 'down', 200, start)
+      await app.finger(1, 'move', 215, start)
+      await app.finger(2, 'down', 300, 500)
+      await app.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      await app.page.waitForTimeout(300)
+      const before = await app.saved()
+      await app.drag([200, 300], [260, 300])
+      const after = await app.saved()
+      expect(after).toMatchObject({ zoom: before.zoom, year: before.year })
+      expect(after.x).toBeCloseTo(before.x - 60 * metresPerPixel(before.zoom), 3)
+    }
+  })
+
+  for (const [name, first, second] of [
+    ['map first', 500, YEAR_BAND],
+    ['timeline first', YEAR_BAND, 500],
+  ] as const)
+    test(`a pinch across map and timeline zooms and keeps the year, ${name}`, async ({ app }) => {
+      await app.finger(1, 'down', 200, first)
+      await app.finger(2, 'down', 200, second)
+      const away = Math.sign(second - first)
+      for (let i = 1; i <= 5; i++) {
+        await app.finger(1, 'move', 200, first - away * i * 6)
+        await app.finger(2, 'move', 200, second + away * i * 6)
+      }
+      await app.finger(1, 'up', 200, first)
+      // The finger that stays pans on.
+      const middle = await app.saved()
+      expect(middle.zoom).toBeCloseTo(9 + Math.log2(360 / 300), 5)
+      await app.finger(2, 'move', 230, second + away * 30)
+      await app.page.waitForTimeout(120)
+      await app.finger(2, 'up', 230, second + away * 30)
+      const after = await app.saved()
+      expect(after.x).toBeCloseTo(middle.x - 30 * metresPerPixel(middle.zoom), 3)
+      expect(after).toMatchObject({ year: 1900, zoom: middle.zoom })
+    })
+
+  test('dragging the tape changes the year and lands on a whole one', async ({ app }) => {
+    const before = await app.saved()
+    await app.drag([200, YEAR_BAND], [108, YEAR_BAND])
+    await expect(app.page.locator('#tab')).toHaveText('1910')
+    await app.shows(1910, 9)
+    const offset = () =>
+      app.page.evaluate(() => new DOMMatrix(getComputedStyle(document.getElementById('tape')!).transform).e)
+    await expect.poll(offset).toBe(-(1910 - 1815) * 8)
+    expect(await app.saved()).toEqual({ ...before, year: 1910 })
+  })
+
+  test('a flick glides on and a touch stops it', async ({ app }) => {
+    const before = await app.saved()
+    await app.finger(1, 'down', 200, 300)
+    for (let i = 1; i <= 5; i++) await app.finger(1, 'move', 200 + i * 15, 300)
+    await app.finger(1, 'up', 275, 300)
+    await app.page.waitForTimeout(150)
+    await app.finger(1, 'down', 200, 300)
+    const stopped = await app.saved()
+    expect(stopped.x).toBeLessThan(before.x - 85 * SCALE)
+    expect((await app.saved()).x).toBe(stopped.x)
+  })
+
+  test('zooms far past the finest image without asking for more levels', async ({ app, host }) => {
+    for (let i = 0; i < 3; i++) {
+      await app.finger(1, 'down', 195, 380)
+      await app.finger(2, 'down', 195, 420)
+      await app.finger(1, 'move', 195, 200)
+      await app.finger(2, 'move', 195, 600)
+      await app.finger(1, 'up', 195, 200)
+      await app.finger(2, 'up', 195, 600)
+    }
+    await app.shows(1900, 11)
+    expect((await app.saved()).zoom).toBe(16)
+    expect(host.archive.images().filter(line => Number(line.split('/')[1]) > 11)).toEqual([])
+  })
+})
+
+test.describe('images', () => {
+  test('years that share an image cost no request', async ({ app, host }) => {
+    host.archive.log = []
+    await app.chooseYear(1894)
+    await app.page.waitForTimeout(400)
+    await expect(app.page.locator('#note')).toHaveText('kaart uit 1894')
+    expect(host.archive.log).toEqual([])
+  })
+
+  test('returning to a place again and again always shows the map', async ({ app, host }) => {
+    const away = async (direction: number) => {
+      for (let i = 0; i < 4; i++) await app.drag([195 - 150 * direction, 300], [195 + 150 * direction, 300])
+      await app.shows(1900, 9)
+    }
+    await away(1)
+    await away(-1)
+    host.archive.log = []
+    for (let trip = 0; trip < 4; trip++) {
+      await away(1)
+      await away(-1)
+    }
+    expect(host.archive.log).toEqual([])
+  })
+
+  test('a gap in the source shows the grid, also when zoomed in deep', async ({ app, host }) => {
+    host.archive.onBlock = block => ({ ...block, tiles: block.tiles!.map(() => [[1815, -1]]) })
+    await app.page.evaluate(() =>
+      localStorage.setItem('histokaart', '{"year":1900,"x":20000,"y":600000,"zoom":13.4}'),
+    )
+    // `pagehide` would save the current view over it, so open a fresh page.
+    const page = await app.page.context().newPage()
+    await page.goto(host.url)
+    await expect(page.locator('#series')).toHaveText('Geen kaart op deze plek')
+    const colours = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas')!
+      const rows = [100, canvas.height - 400].map(
+        y => canvas.getContext('2d')!.getImageData(0, y, canvas.width, 1).data,
+      )
+      return rows.map(data => {
+        let lines = 0
+        for (let i = 4; i < data.length; i += 4) if (data[i] !== data[i - 4]) lines++
+        return lines
+      })
+    })
+    for (const lines of colours) expect(lines).toBeGreaterThan(8)
+  })
+
+  test('a place that was not copied yet shows the finest coarser map there is', async ({ page, host }) => {
+    host.archive.onBlock = (block, level) => (level > 6 ? { ...block, tiles: null } : block)
+    await page.goto(host.url)
+    await new App(page).shows(1900, 6)
+    await expect(page.locator('#series')).toHaveText('Topografische Kaart 200D')
+  })
+
+  test('one tile that never arrives does not hold back the year', async ({ app, host }) => {
+    const stuck = Math.floor(columnAt(121_700, 9))
+    host.archive.onImage = (index, column) => {
+      if (EDITIONS[index % 10] === 1937 && column === stuck) return new Promise(() => {})
+    }
+    await app.chooseYear(1940)
+    await expect(app.page.locator('#note')).toHaveText('nog kaartlaag 1900, laadt…')
+    await expect.poll(() => app.colourAt(3, 3), { timeout: 6000 }).toEqual([160, 180, 120])
+    await expect(app.page.locator('#note')).not.toContainText('nog kaartlaag')
+  })
+
+  test('without a connection the old map stays, is named as such, and the new one comes by itself', async ({
+    app,
+    host,
+  }) => {
+    await host.stop()
+    await app.chooseYear(1940)
+    await expect(app.page.locator('#note')).toHaveText('nog kaartlaag 1900, geen verbinding')
+    await app.shows(1900, 9)
+    await host.start()
+    await app.page.evaluate(() => dispatchEvent(new Event('online')))
+    await app.shows(1940, 9)
+    await expect(app.page.locator('#note')).toHaveText('')
+  })
+})
+
+test.describe('updates', () => {
+  test('offers a new version when it is complete, and keeps the view', async ({ app, host }) => {
+    const notice = app.page.locator('#update')
+    await app.page.evaluate(() => navigator.serviceWorker.ready)
+    await expect.poll(() => app.page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+    await expect(notice).toBeHidden()
+    await app.drag([200, 300], [280, 260])
+    const before = await app.saved()
+
+    const toFront = () => app.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    const worker = join(host.folder, 'sw.js')
+    const original = readFileSync(worker, 'utf8')
+    writeFileSync(worker, original.replace('icon-180.png', 'missing.png'))
+    await toFront()
+    await app.page.waitForTimeout(700)
+    await expect(notice, 'an incomplete version is not offered').toBeHidden()
+
+    writeFileSync(worker, original.replace(/app-\$\{`?"?\w+/, '$&2'))
+    writeFileSync(
+      join(host.folder, 'index.html'),
+      readFileSync('dist/index.html', 'utf8').replace('<title>', '<title>2 '),
+    )
+    await toFront()
+    await expect(notice).toBeVisible()
+    await app.page.locator('#update-later').click()
+    await expect(notice).toBeHidden()
+    await toFront()
+    await app.page.waitForTimeout(500)
+    await expect(notice, 'later means later').toBeHidden()
+
+    await app.page.reload()
+    await expect(app.page).toHaveTitle('Histokaart')
+    await app.page.locator('#update-now').click()
+    await expect(app.page).toHaveTitle('2 Histokaart')
+    await app.shows(1900, 9)
+    expect(await app.saved()).toEqual(before)
+    await expect(notice).toBeHidden()
+  })
+})
+
+test('credits open over the update notice and end above the timeline', async ({ app }) => {
+  await app.page.evaluate(() => {
+    document.getElementById('update')!.hidden = false
+  })
+  for (const size of [
+    { width: 320, height: 568 },
+    { width: 390, height: 844 },
+    { width: 700, height: 320 },
+  ]) {
+    await app.page.setViewportSize(size)
+    await app.page.locator('summary').click()
+    await expect(app.page.locator('#update')).toBeHidden()
+    const panel = (await app.page.locator('#credits div').boundingBox())!
+    const time = (await app.page.locator('#time').boundingBox())!
+    expect(panel.x).toBeGreaterThanOrEqual(0)
+    expect(panel.y + panel.height).toBeLessThanOrEqual(time.y)
+    await app.page.locator('summary').click()
+    await expect(app.page.locator('#update')).toBeVisible()
+  }
+})

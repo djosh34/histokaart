@@ -1,0 +1,270 @@
+/** Draws the map for the current state on one canvas. Every frame follows from the state and the tiles in memory. */
+import { columnAt, levelFor, metresPerPixel, rowAt, type Sheet, sheetAt, TILE, type View } from './catalog.ts'
+import { type Found, type Place, Tiles } from './tiles.ts'
+
+export type Shown = {
+  /** Year and level of the map in the middle of the screen. The year stays behind while a new one loads. */
+  year: number
+  level: number
+  /** The map sheet there, when the index knows it. */
+  sheet?: Sheet
+  /** Whether that map has any image on screen. */
+  visible: boolean
+  /** How far the selected year is. */
+  state: Found['state']
+}
+
+const MIN_ZOOM = 2.5
+/** Five levels past the finest image. Those are blurry, not blocked. */
+const MAX_ZOOM = 16
+/** The part of the RD grid with the Netherlands in it. */
+const AREA = { left: 0, right: 290_000, bottom: 290_000, top: 650_000 }
+/** A slow tile may hold back a year change for this long. After that the tiles that did arrive show. */
+const PATIENCE = 3000
+const PAPER = '#cfd4c6'
+const LINE = '#f8fffd'
+
+type Cells = { level: number; places: Place[]; around: Place[] }
+
+export function mountMap(
+  canvas: HTMLCanvasElement,
+  state: View & { year: number },
+  onShown: (s: Shown) => void,
+) {
+  const context = canvas.getContext('2d', { alpha: false })!
+  const tiles = new Tiles(redraw)
+  let width = 0
+  let height = 0
+  let density = 1
+  let shownYear = state.year
+  let requestedAt = 0
+  let frame = 0
+  let fetching = 0
+  let fetched = { ...state }
+
+  function resize() {
+    width = canvas.clientWidth
+    height = canvas.clientHeight
+    density = Math.min(3, devicePixelRatio || 1)
+    canvas.width = Math.round(width * density)
+    canvas.height = Math.round(height * density)
+    draw()
+    fetchSoon()
+  }
+
+  function pan(dx: number, dy: number) {
+    const scale = metresPerPixel(state.zoom)
+    move(state.x - dx * scale, state.y + dy * scale)
+  }
+
+  /** Keeps the place under (x, y) where it is. */
+  function zoom(factor: number, x: number, y: number) {
+    const before = metresPerPixel(state.zoom)
+    state.zoom = clamp(state.zoom + Math.log2(factor), MIN_ZOOM, MAX_ZOOM)
+    const change = before - metresPerPixel(state.zoom)
+    move(state.x + (x - width / 2) * change, state.y - (y - height / 2) * change)
+  }
+
+  function move(x: number, y: number) {
+    state.x = clamp(x, AREA.left, AREA.right)
+    state.y = clamp(y, AREA.bottom, AREA.top)
+    redraw()
+    fetchSoon()
+  }
+
+  /** The tiles on screen, middle first, and the ring around them that makes panning start with a filled edge. */
+  function cells(year: number): Cells {
+    const level = levelFor(state.zoom)
+    const column = columnAt(state.x, level)
+    const row = rowAt(state.y, level)
+    const size = TILE * 2 ** (state.zoom - level)
+    const halfColumns = width / 2 / size
+    const halfRows = height / 2 / size
+    const ring = Math.min(1, 200 / size)
+    const places: (Place & { distance: number; inside: boolean })[] = []
+    for (let r = Math.floor(row - halfRows - ring); r < row + halfRows + ring; r++)
+      for (let c = Math.floor(column - halfColumns - ring); c < column + halfColumns + ring; c++) {
+        const [dr, dc] = [r + 0.5 - row, c + 0.5 - column]
+        const inside = Math.abs(dr) < halfRows + 0.5 && Math.abs(dc) < halfColumns + 0.5
+        places.push({ year, level, row: r, column: c, distance: Math.hypot(dr, dc), inside })
+      }
+    places.sort((a, b) => a.distance - b.distance)
+    return { level, places: places.filter(p => p.inside), around: places.filter(p => !p.inside) }
+  }
+
+  /** Where the archive has no copy at this level yet, the finest coarser level it does have stands in. */
+  function bestLevel(place: Place): Place {
+    let best = place
+    while (best.level > 0 && tiles.lookup(best).state === 'absent') best = parent(best)
+    return best
+  }
+
+  function progress(places: Place[]): { state: Found['state']; ready: number } {
+    const count = { loading: 0, failed: 0, gap: 0, absent: 0, ready: 0 }
+    for (const place of places) count[tiles.find(bestLevel(place)).state]++
+    const state = (['loading', 'failed', 'ready', 'gap', 'absent'] as const).find(s => count[s]) ?? 'loading'
+    return { state, ready: count.ready }
+  }
+
+  function fetchNow() {
+    clearTimeout(fetching)
+    fetching = 0
+    fetched = { ...state }
+    const { places, around } = cells(state.year)
+    tiles.want([...places, ...around].map(bestLevel))
+  }
+
+  /** While the map moves this runs a few times a second, and not at all during a fast flick. */
+  function fetchSoon() {
+    if (fetching) return
+    const from = { ...state }
+    fetching = window.setTimeout(() => {
+      fetching = 0
+      const travelled = Math.hypot(state.x - from.x, state.y - from.y) / metresPerPixel(state.zoom)
+      if (travelled > 240) fetchSoon()
+      else fetchNow()
+    }, 120)
+  }
+
+  /** The year or the view is final for now, so get what is missing. */
+  function commit() {
+    requestedAt = performance.now()
+    setTimeout(redraw, PATIENCE + 20)
+    fetchNow()
+    redraw()
+  }
+
+  function redraw() {
+    frame ||= requestAnimationFrame(draw)
+  }
+
+  function draw() {
+    cancelAnimationFrame(frame)
+    frame = 0
+    if (!width || !height) return
+    const next = cells(state.year)
+    const arriving = progress(next.places)
+    if (shownYear !== state.year) {
+      const settled = arriving.state !== 'loading' && (arriving.ready || arriving.state !== 'failed')
+      const waitedLong = arriving.ready && performance.now() - requestedAt > PATIENCE
+      if (settled || waitedLong || !progress(cells(shownYear).places).ready) shownYear = state.year
+    }
+
+    drawGrid()
+    let middle: number | undefined
+    let visible = false
+    const current = shownYear === state.year ? next : cells(shownYear)
+    current.places.forEach((place, i) => {
+      const level = drawPlace(place)
+      if (level !== undefined) visible = true
+      if (i === 0) middle = level
+    })
+    const level = middle ?? next.level
+    const place = {
+      year: shownYear,
+      level,
+      row: Math.floor(rowAt(state.y, level)),
+      column: Math.floor(columnAt(state.x, level)),
+    }
+    const sheet = sheetAt(tiles.sheets(place), shownYear, level, state.x, state.y)
+    onShown({ year: shownYear, level, sheet, visible, state: arriving.state })
+    // A lookup that just arrived names images, or coarser levels, that were unknown at the last request.
+    if (arriving.state === 'loading' && fetched.year === state.year) fetchSoon()
+  }
+
+  /** Draws a tile, or whatever is in memory for the same place and year. Returns the level it drew. */
+  function drawPlace(place: Place): number | undefined {
+    const best = bestLevel(place)
+    const found = tiles.find(best)
+    if (found.state === 'ready') {
+      drawPart(found.image, best.level, place)
+      return best.level
+    }
+    if (found.state === 'gap' || found.state === 'absent') return
+    let level: number | undefined
+    for (let above = best; above.level > 0 && level === undefined; ) {
+      above = parent(above)
+      const coarser = tiles.find(above)
+      if (coarser.state !== 'ready') continue
+      drawPart(coarser.image, above.level, place)
+      level = above.level
+    }
+    return drawFiner(place, 2) ?? level
+  }
+
+  function drawFiner(place: Place, depth: number): number | undefined {
+    let level: number | undefined
+    for (let i = 0; i < 4; i++) {
+      const child = {
+        year: place.year,
+        level: place.level + 1,
+        row: place.row * 2 + (i >> 1),
+        column: place.column * 2 + (i & 1),
+      }
+      const found = tiles.find(child)
+      if (found.state === 'ready') {
+        drawPart(found.image, child.level, child)
+        level = child.level
+      } else if (depth > 1) level = drawFiner(child, depth - 1) ?? level
+    }
+    return level
+  }
+
+  /** Draws the part of an image from `imageLevel` that covers `place`. */
+  function drawPart(image: ImageBitmap, imageLevel: number, place: Place) {
+    const parts = 2 ** (place.level - imageLevel)
+    const size = image.width / parts
+    // Whole device pixels on shared edges, so that no seam shows between tiles.
+    const [left, right] = [screenX(place.column, place.level), screenX(place.column + 1, place.level)]
+    const [top, bottom] = [screenY(place.row, place.level), screenY(place.row + 1, place.level)]
+    const [sx, sy] = [(place.column % parts) * size, (place.row % parts) * size]
+    context.drawImage(image, sx, sy, size, size, left, top, right - left, bottom - top)
+  }
+
+  const screenX = (column: number, level: number) =>
+    Math.round((width / 2 + (column - columnAt(state.x, level)) * TILE * 2 ** (state.zoom - level)) * density)
+  const screenY = (row: number, level: number) =>
+    Math.round((height / 2 + (row - rowAt(state.y, level)) * TILE * 2 ** (state.zoom - level)) * density)
+
+  /** The squares that show wherever there is no map. They follow the tile edges at every zoom. */
+  function drawGrid() {
+    context.fillStyle = PAPER
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    const level = Math.round(state.zoom + 0.3) + 3
+    const step = TILE * 2 ** (state.zoom - level)
+    const line = Math.max(1, Math.round(density / 1.5))
+    context.fillStyle = LINE
+    const first = {
+      column: columnAt(state.x, level) - width / 2 / step,
+      row: rowAt(state.y, level) - height / 2 / step,
+    }
+    for (let c = Math.ceil(first.column); (c - first.column) * step < width; c++) {
+      context.globalAlpha = c % 4 ? 0.22 : 0.5
+      context.fillRect(Math.round((c - first.column) * step * density), 0, line, canvas.height)
+    }
+    for (let r = Math.ceil(first.row); (r - first.row) * step < height; r++) {
+      context.globalAlpha = r % 4 ? 0.22 : 0.5
+      context.fillRect(0, Math.round((r - first.row) * step * density), canvas.width, line)
+    }
+    context.globalAlpha = 1
+  }
+
+  /** Back online or back in the foreground. The system may have cleared the canvas in the meantime. */
+  function resume() {
+    tiles.retryNow()
+    commit()
+  }
+
+  new ResizeObserver(resize).observe(canvas)
+  resize()
+  commit()
+  return { pan, zoom, commit, redraw, resume }
+}
+
+const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
+const parent = ({ year, level, row, column }: Place): Place => ({
+  year,
+  level: level - 1,
+  row: row >> 1,
+  column: column >> 1,
+})
