@@ -5,11 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 site=$(realpath "$1")
 
-# Hostplan commits its public folder on every rebuild. The key must stay out of that.
-if ! git -C "$site" check-ignore -q public/kaart/index.html; then
-  echo "Add public/kaart/ to $site/.gitignore first" >&2
-  exit 1
-fi
+# Hostplan commits everything on every rebuild. The key must stay out of that.
+for folder in public/kaart static/kaart; do
+  if ! git -C "$site" check-ignore -q "$folder/index.html"; then
+    echo "Add $folder/ to $site/.gitignore first" >&2
+    exit 1
+  fi
+done
 
 work=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/histokaart.XXXXXX")
 trap 'rm -rf "$work"' EXIT

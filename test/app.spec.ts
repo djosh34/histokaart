@@ -222,6 +222,20 @@ test.describe('images', () => {
     for (const lines of colours) expect(lines).toBeGreaterThan(8)
   })
 
+  test('a missing pack in a finished level is a gap, also offline', async ({ page, site, context }) => {
+    site.bucket.onPack = () => undefined
+    site.bucket.complete = [9]
+    await page.goto(site.url)
+    await expect(page.locator('#series')).toHaveText('Geen kaart op deze plek')
+    await page.waitForTimeout(500)
+    await page.close()
+    await site.stop()
+    const offline = await context.newPage()
+    await offline.goto(site.url)
+    await expect(offline.locator('#series')).toHaveText('Geen kaart op deze plek')
+    await site.start()
+  })
+
   test('a place that was not copied yet shows the finest coarser map there is', async ({ page, site }) => {
     site.bucket.onPack = (level, pack) => (level > 6 ? undefined : pack)
     await page.goto(site.url)

@@ -22,16 +22,16 @@ export class Archive {
     const object = `${ROOT}${level}/${name}`
     const head = await kept(`${level}/${name}`, async () => {
       const start = await this.bucket.read(object, signal, 0, HEAD - 1)
-      const size = start && readPack(start)
+      // A missing pack says nothing until its level is finished. After that it is a gap, and an empty file marks it.
+      if (!start) return (await this.finished()).includes(level) ? new ArrayBuffer(0) : undefined
+      const size = readPack(start)
       return typeof size === 'number' ? this.bucket.read(object, signal, 0, size - 1) : start
     })
-    if (head) {
-      const pack = readPack(head)
-      if (typeof pack === 'number') throw new Error('Short pack')
-      return pack
-    }
-    this.complete ??= this.readComplete()
-    return (await this.complete).includes(level) ? 'gap' : 'absent'
+    if (!head) return 'absent'
+    if (!head.byteLength) return 'gap'
+    const pack = readPack(head)
+    if (typeof pack === 'number') throw new Error('Short pack')
+    return pack
   }
 
   async image(
@@ -58,6 +58,12 @@ export class Archive {
   /** The copy may have finished more levels since the last look. */
   forgetProgress() {
     this.complete = undefined
+  }
+
+  /** The levels that are completely copied. */
+  private finished(): Promise<number[]> {
+    this.complete ??= this.readComplete()
+    return this.complete
   }
 
   private async readComplete(): Promise<number[]> {

@@ -75,6 +75,8 @@ export class FakeBucket {
   log: string[] = []
   /** Lets a test change the pack at a level. Undefined means that it is not in the bucket. */
   onPack: (level: number, pack: Buffer) => Buffer | undefined = (_level, pack) => pack
+  /** The levels that the archive says are completely copied. */
+  complete: number[] = []
   /** Lets a test hold back an image. */
   onImage: (image: { edition: number; column: number; number: number }) => void | Promise<void> = () => {}
   access: Access = {
@@ -115,7 +117,9 @@ export class FakeBucket {
     const [level, column] = [Number(name.split('/')[0]), Number(name.split('-')[1])]
     if (Number.isNaN(level)) {
       this.log.push(name)
-      return name.startsWith('sheets/') ? Buffer.from(JSON.stringify({ sheets: [SHEET] })) : undefined
+      return Buffer.from(
+        JSON.stringify(name === 'complete.json' ? { levels: this.complete } : { sheets: [SHEET] }),
+      )
     }
     const pack = this.onPack(level, packFor(level))
     if (!first) this.log.push(`${name} tables`)
