@@ -86,6 +86,7 @@ const input = mountInput(element('stage'), surfaceAt, {
   touch: () => {
     credits.open = false
     timeline.stop()
+    map.expect(undefined)
   },
   pan: (dx, dy) => {
     map.pan(dx, dy)
@@ -96,7 +97,8 @@ const input = mountInput(element('stage'), surfaceAt, {
     saveSoon()
   },
   scrub: timeline.scrub,
-  pick: timeline.pick,
+  roll: dx => map.expect(timeline.yearAfter(dx)),
+  pick: x => map.expect(timeline.pick(x)),
   settle: surface => {
     if (surface === 'year') timeline.land()
     else map.commit()

@@ -10,6 +10,8 @@ type Actions = {
   pan(dx: number, dy: number): void
   zoom(factor: number, x: number, y: number): void
   scrub(dx: number): void
+  /** The timeline was let go and will still roll this far. */
+  roll(dx: number): void
   /** A tap on the timeline. */
   pick(x: number): void
   /** The finger let go and the motion after it, if any, is over. */
@@ -159,14 +161,21 @@ export function mountInput(
 
   function glide(surface: Surface) {
     const { end, decay } = GLIDE[surface]
-    let { x, y } = speed
+    const { x, y } = speed
+    const fast = Math.hypot(x, surface === 'year' ? 0 : y)
+    if (fast <= end) return on.settle(surface)
+    // How long and how far it goes is known from the start, whatever the frame rate.
+    const duration = decay * Math.log(fast / end)
+    const distance = (time: number) => decay * (1 - Math.exp(-time / decay))
+    if (surface === 'year') on.roll(x * distance(duration))
+    let passed = 0
     move(surface, elapsed => {
-      const slower = Math.exp(-elapsed / decay)
-      x *= slower
-      y *= slower
-      if (surface === 'year') on.scrub(x * elapsed)
-      else on.pan(x * elapsed, y * elapsed)
-      return Math.hypot(x, surface === 'year' ? 0 : y) > end
+      const before = distance(passed)
+      passed = Math.min(duration, passed + elapsed)
+      const step = distance(passed) - before
+      if (surface === 'year') on.scrub(x * step)
+      else on.pan(x * step, y * step)
+      return passed < duration
     })
   }
 

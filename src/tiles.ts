@@ -35,8 +35,8 @@ const REST = 10_000
 const TOGETHER = { now: { gap: 100_000, size: 250_000 }, later: { gap: 300_000, size: 600_000 } }
 /** After a request that took longer than `slow`, the next ones are half as large. After a quick one they grow again. */
 const PACE = { quick: 300, slow: 700, least: 1 / 8 }
-/** Decoded images take 256 kB each. A phone screen with its edge needs about 40. */
-const KEEP_IMAGES = 300
+/** Decoded images take 256 kB each. A phone screen with its edge and the levels to zoom out needs about 200. */
+const KEEP_IMAGES = 400
 /** Tables take about 40 kB each. */
 const KEEP_PACKS = 300
 /** The sheets are stored by squares of 8 by 8 tiles at this level. */
