@@ -113,6 +113,11 @@ def main():
         compare(files.keys() - {COMPLETE})
         move(files[COMPLETE])   # last, so a reader never sees a level that is not there yet
         stored = compare(files)
+        if 'sha1' in [column[1] for column in db.execute('PRAGMA table_info(packs)')]:
+            with db:   # from here on the tile copier compares its packs by MD5
+                db.execute("UPDATE packs SET sha1 = (SELECT md5 FROM moved WHERE name = "
+                           "'tiles/v1/' || z || '/' || row || '-' || col) WHERE images > 0")
+                db.execute('ALTER TABLE packs RENAME COLUMN sha1 TO md5')
         print(f'All {len(files)} objects of the US bucket are in Amsterdam, {sum(s for s, _ in stored.values()) / GB:.2f} GB. '
               f'Not from the US bucket: {sorted(stored.keys() - files.keys())}', flush=True)
 

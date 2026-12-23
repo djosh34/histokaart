@@ -55,7 +55,7 @@ def request(url, data=None, headers=None, *, service='B2'):
         path = target.path + ('?' + target.query if target.query else '')
         conn.request('GET' if data is None else 'POST', path, data, headers or {})
         response = conn.getresponse()
-        require(response.status in (200, 206), f'{service} HTTP {response.status}')
+        require(response.status == 200, f'{service} HTTP {response.status}')
         yield response
     finally:
         conn.close()
@@ -113,11 +113,11 @@ class B2:
             require(len(data) == size, 'B2 read length mismatch')
             return data
 
-    def put(self, name, data, sha1, **headers):
+    def put(self, name, data, sha1):
         dest = self.call('b2_get_upload_url')
         uploaded = as_json(request(dest['uploadUrl'], data, {
             'Authorization': dest['authorizationToken'], 'X-Bz-File-Name': name,
-            'X-Bz-Content-Sha1': sha1, 'Content-Type': 'application/octet-stream', **headers,
+            'X-Bz-Content-Sha1': sha1, 'Content-Type': 'application/octet-stream',
         }, service='upload'))
         require(uploaded['fileName'] == name and uploaded['contentSha1'] == sha1
                 and uploaded['contentLength'] == len(data), 'B2 upload mismatch')

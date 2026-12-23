@@ -2,7 +2,7 @@
 
 ## Private tile archive
 
-`tijdreis.py` copies every [Topotijdreis](https://www.topotijdreis.nl/) tile for 1815 through 2026, levels 0 through 11, into a private Backblaze B2 bucket. Credit: Kadaster, Esri Nederland. The images stay private and unchanged.
+`tijdreis.py` copies every [Topotijdreis](https://www.topotijdreis.nl/) tile for 1815 through 2026, levels 0 through 11, into a private Scaleway bucket in Amsterdam, `nl-ams`. Credit: Kadaster, Esri Nederland. The images stay private and unchanged.
 
 Esri has 185 services for the 212 years. The copier asks for at most 1000 tiles per second and halves that when Esri throttles. It exits for good when Esri refuses access. Nothing but lookup tables is written to this device. Several packs download and upload at the same time.
 
@@ -11,6 +11,14 @@ Three rules keep the number of requests down:
 - Esri stores tiles in bundles of 128 by 128, and the `ETag` of a tile is that of its bundle. Services with the same `ETag` get one request. The copier keeps comparing a small sample of them.
 - A tile is requested when the tile above it, or one of that tile's neighbours, holds a map. Up to level 9 a map in any year counts for all years. From there on, a map two levels up counts too. The others get code 1.
 - Identical images in a pack are stored once. The two blank tiles are not stored at all.
+
+### Storage
+
+Every object has the storage class One Zone - Infrequent Access, `ONEZONE_IA`. It lies in one data centre. If that is lost, the maps have to come from the sources again. `bucket.py` names the class on every upload and stops when a listing shows another one. Scaleway stores an upload even if its checksum is wrong, so `bucket.py` compares the MD5 that Scaleway reports with its own.
+
+The copier stops at 500 GB in the bucket. That costs €4.95 for 31 days with VAT, at €0.00803 per GB per 730 hours without. The limit for all storage together is €6. The 116.5 GB in the former US bucket cost at most €1.01 of that.
+
+`move.py` brought everything over from the US bucket, a Backblaze B2 bucket. Each object was checked against its SHA-1 on arrival and by MD5 after the upload. Two objects of 1 byte are leftovers of a test, `tiles/v1/probe-that-cannot-succeed` and `tiles/v1/speedtest`.
 
 ### Format
 
@@ -31,25 +39,23 @@ Services are in year order. The years 1816 to 1819, 1823 to 1829, 1830 to 1835 a
 
 ### Run
 
-On the upload host, from a directory with `archive.py` and `tijdreis.py`:
+On the upload host, from a directory with `archive.py`, `bucket.py` and `tijdreis.py`:
 
 ```sh
 sudo systemd-run --collect --unit=histokaart-tijdreis --uid="$(id -un)" -p WorkingDirectory="$PWD" \
-  -p LoadCredentialEncrypted=histokaart-upload:/etc/credstore.encrypted/histokaart-upload \
+  -p LoadCredentialEncrypted=histokaart-scaleway-upload:/etc/credstore.encrypted/histokaart-scaleway-upload \
   -p LimitCORE=0 -p NoNewPrivileges=yes \
   -p Restart=on-failure -p RestartSec=300 -p RestartPreventExitStatus=2 \
   /usr/bin/python3 -B -u tijdreis.py
 ```
 
-The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or B2 does not answer, or when Esri replaces a bundle during the copy. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Add `--check` when the copy is complete. It compares B2 with the tables, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest.
-
-The copier stops at 500 GB in the bucket. At $6.95 per TB per 30 days that is $3.59 for 31 days before taxes, under the US$4 limit. Reads are free up to three times the stored size.
+The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or Scaleway does not answer, or when Esri replaces a bundle during the copy. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Add `--check` when the copy is complete. It compares the bucket with the tables, checks the storage class of every object, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest.
 
 ## Private source archive
 
 `archive.py` copies the [PDOK TOPRaster national ZIPs](https://service.pdok.nl/kadaster/brt-topraster/atom/index.xml) for 2023 through 2026. Credit: CC-BY Kadaster, publication year per package, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The GeoTIFFs are unchanged. These six scales do not establish native zoom coverage or local edition dates for the 1815–2026 timeline.
 
-The PDOK copy is complete. Run `python3 -B -m unittest` offline. The uploader uses Python 3.9+ on Linux, the existing private B2 archive, and the original TOP250 ZIPs and feed in `~/.local/share/histokaart/topotijdreis/`. It expects a single writer. On the upload host, run this preflight from the checkout:
+The PDOK copy is complete and `move.py` brought it to Amsterdam. `archive.py` wrote to the US bucket, which gets no new maps. Run `python3 -B -m unittest` offline. The uploader uses Python 3.9+ on Linux, the existing private B2 archive, and the original TOP250 ZIPs and feed in `~/.local/share/histokaart/topotijdreis/`. It expects a single writer. On the upload host, run this preflight from the checkout:
 
 ```sh
 sudo systemd-run --wait --pipe --uid="$(id -un)" -d \

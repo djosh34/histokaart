@@ -34,23 +34,21 @@ class Esri:
 
 class Bucket:
     def __init__(self):
-        self.files, self.fail, self.levels = {}, 0, []
+        self.files, self.fail, self.levels = dict.fromkeys(t.LEFTOVERS, b'x'), 0, []
 
     def list(self, prefix=''):
-        return {k: (len(v), hashlib.sha1(v).hexdigest()) for k, v in self.files.items()
+        return {k: (len(v), hashlib.md5(v).hexdigest()) for k, v in self.files.items()
                 if k.startswith(prefix)}
 
     def put(self, name, data, **headers):
         if self.fail:
             self.fail -= 1
-            raise t.Stop('B2 down')
+            raise t.Stop('Bucket down')
+        if name == t.COMPLETE:
+            self.levels.append(data)
+            self.files[name] = data
         assert self.files.setdefault(name, data) == data
-        return len(data), hashlib.sha1(data).hexdigest()
-
-    def retry(self, work):
-        class B2:
-            put = staticmethod(lambda name, data, sha1: self.levels.append(data))
-        work(B2)
+        return len(data), hashlib.md5(data).hexdigest()
 
     def read(self, name, first, last):
         return self.files[name][first:last + 1]
@@ -131,7 +129,7 @@ class Copy(unittest.TestCase):
     def test_restart_continues_after_failed_upload(self):
         t.put_sheets(self.bucket, {})
         self.bucket.fail = 1
-        with self.assertRaisesRegex(t.Stop, 'B2 down'):
+        with self.assertRaisesRegex(t.Stop, 'Bucket down'):
             self.run_copy()
         self.esri.stopped = None
         self.run_copy()
@@ -140,7 +138,7 @@ class Copy(unittest.TestCase):
         self.esri.asked.clear()
         self.run_copy()
         self.assertEqual((len(self.bucket.files), len(self.esri.asked)), (packs, 0))
-        self.bucket.files.popitem()
+        del self.bucket.files[t.pack_name(2, 18, 18)]
         with self.assertRaisesRegex(t.Stop, 'missing or changed'):
             self.run_copy()
 
@@ -151,7 +149,7 @@ class Copy(unittest.TestCase):
                 self.run_copy()
 
     def test_budget(self):
-        with patch.object(t, 'STORAGE', 100), self.assertRaisesRegex(t.Stop, r'US\$4'):
+        with patch.object(t, 'STORAGE', 100), self.assertRaisesRegex(t.Stop, '€6'):
             self.run_copy()
 
     def test_check_finds_a_skipped_map(self):
@@ -260,18 +258,6 @@ class Requests(unittest.TestCase):
     def test_no_answer_may_be_retried(self):
         with self.assertRaises(t.Retry):
             self.ask(*[Reply(503)] * 12)
-
-    def test_b2_logs_in_again(self):
-        with patch.object(t, 'B2', side_effect=['old', OSError(), 'new']) as login, \
-                patch.object(t.time, 'sleep'):
-            work = lambda b2: b2 if b2 == 'new' else (_ for _ in ()).throw(t.Stop('B2 HTTP 401'))
-            self.assertEqual(t.Bucket().retry(work), 'new')
-        self.assertEqual(login.call_count, 3)
-
-    def test_b2_refusal_is_final(self):
-        with patch.object(t, 'B2'), self.assertRaisesRegex(t.Stop, '403') as refusal:
-            t.Bucket().retry(lambda b2: t.require(False, 'upload HTTP 403'))
-        self.assertNotIsInstance(refusal.exception, t.Retry)
 
 
 if __name__ == '__main__':

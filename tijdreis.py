@@ -1,4 +1,4 @@
-"""Copy every Topotijdreis map tile, all years and zoom levels, into the private B2 archive."""
+"""Copy every Topotijdreis map tile, all years and zoom levels, into the private bucket."""
 
 import argparse
 from array import array
@@ -19,7 +19,8 @@ import time
 from urllib.parse import urlencode
 import zlib
 
-from archive import B2, GB, HOME, Stop, encode, request, require
+from archive import GB, HOME, Stop, encode, request, require
+from bucket import Bucket, Retry
 
 
 HOST = 'tiles.arcgis.com'
@@ -33,20 +34,21 @@ AMSTERDAM = 121700, 487400
 
 ROOT = 'tiles/v1/'
 COMPLETE = ROOT + 'complete.json'   # the finished levels, replaced after each level
+LEFTOVERS = {ROOT + 'probe-that-cannot-succeed', ROOT + 'speedtest'}   # 1 byte each, no key can delete them
 ABSENT, SKIPPED, IMAGE = 0, 1, 4   # codes from IMAGE up are images in the pack
 BLANK = {
     '2979eae997e34b04': 2,   # fully transparent PNG
     '5c7e1c25fde178d9': 3,   # plain white JPEG
 }
 
+JSON = {'Content-Type': 'application/json'}
+
 RATE = 1000         # requests per second to Esri. The owner's maximum.
 CONNECTIONS = 400   # enough for that rate at 0.4 s per request
 PACKS = 6           # packs downloading or uploading at the same time
-STORAGE = 500 * GB  # $3.59 for 31 days at $6.95 per TB per 30 days. The owner's limit is $4.
-
-
-class Retry(Stop):
-    """A later run can succeed, so systemd may restart the copy. Any other stop is final."""
+# 500 GB cost €4.95 for 31 days with VAT, at €0.00803 per GB per 730 hours without. The 116.5 GB in the
+# US bucket cost at most €1.01 more. The owner's limit for both is €6.
+STORAGE = 500 * GB
 
 
 def services():
@@ -128,68 +130,6 @@ class Esri:
         raise Retry(f'Esri does not answer for {name}/{z}/{row}/{col}')
 
 
-class Bucket:
-    """B2 with retries. A failed call logs in again, which also renews the daily token."""
-
-    def __init__(self):
-        self.b2 = None
-        self.lock = threading.Lock()
-
-    def retry(self, work):
-        for attempt in range(9):
-            b2 = None
-            try:
-                with self.lock:
-                    b2 = self.b2 = self.b2 or B2()
-                return work(b2)
-            except (Stop, OSError, http.client.HTTPException, ValueError) as error:
-                if str(error).endswith('HTTP 403'):
-                    raise   # a storage cap or a lost permission, which no restart can fix
-                # The text of a Stop is safe to show. Others can hold private URLs.
-                reason = error if isinstance(error, Stop) else type(error).__name__
-                print(f'B2 retry after {reason}', flush=True)
-                with self.lock:
-                    if self.b2 is b2:
-                        self.b2 = None
-                time.sleep(2 ** attempt)
-        raise Retry('B2 does not answer')
-
-    def list(self, prefix=''):
-        """Name to size and SHA-1 of every stored version."""
-        found, start = {}, {}
-        while True:
-            page = self.retry(lambda b2: b2.call('b2_list_file_versions', prefix=prefix,
-                                                 maxFileCount=1000, **start))
-            for f in page['files']:
-                if f['fileName'] == COMPLETE:
-                    continue
-                require(f['action'] == 'upload' and f['fileName'] not in found, 'Unexpected B2 version')
-                found[f['fileName']] = f['contentLength'], f['contentSha1']
-            if not page['nextFileName']:
-                return found
-            start = dict(startFileName=page['nextFileName'], startFileId=page['nextFileId'])
-
-    def put(self, name, data, **headers):
-        """Store once. B2 checks the SHA-1. A lost reply must not lead to a second copy."""
-        info = len(data), hashlib.sha1(data).hexdigest()
-
-        def work(b2):
-            files = b2.call('b2_list_file_versions', prefix=name, maxFileCount=1)['files']
-            if files and files[0]['fileName'] == name:
-                return files[0]['contentLength'], files[0]['contentSha1']
-            b2.put(name, data, info[1], **headers)
-            return info
-        require(self.retry(work) == info, f'{name} already exists with other content')
-        return info
-
-    def read(self, name, first, last):
-        def work(b2):
-            headers = {**b2.headers, 'Range': f'bytes={first}-{last}'}
-            with request(b2.download + name, headers=headers) as response:
-                return response.read()
-        return self.retry(work)
-
-
 def pack_name(z, row, col):
     return f'{ROOT}{z}/{row}-{col}'
 
@@ -218,7 +158,7 @@ class Progress:
     def __init__(self, path):
         self.lock = threading.Lock()
         self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.execute('CREATE TABLE IF NOT EXISTS packs (z, row, col, codes, images, size, sha1,'
+        self.db.execute('CREATE TABLE IF NOT EXISTS packs (z, row, col, codes, images, size, md5,'
                         ' PRIMARY KEY (z, row, col))')
 
     def add(self, z, row, col, codes, images, info):
@@ -239,7 +179,7 @@ class Progress:
 
     def objects(self):
         with self.lock:
-            rows = self.db.execute('SELECT z, row, col, size, sha1 FROM packs WHERE images>0').fetchall()
+            rows = self.db.execute('SELECT z, row, col, size, md5 FROM packs WHERE images>0').fetchall()
         return {pack_name(*row[:3]): row[3:] for row in rows}
 
 
@@ -373,7 +313,7 @@ class Copy:
         if images:
             data = pack(codes, images)
             with self.lock:
-                require(self.stored + len(data) <= STORAGE, 'The next pack would exceed US$4 per month')
+                require(self.stored + len(data) <= STORAGE, 'The next pack would exceed €6 per month')
                 self.stored += len(data)
             info = self.bucket.put(pack_name(z, row, col), data)
         self.progress.add(z, row, col, codes, len(images), info)
@@ -402,14 +342,13 @@ class Copy:
                 raise
         verify(self.progress, z, want)
         if todo or z == LEVELS[-1]:   # a restart must not shorten the list
-            data = encode(dict(levels=list(range(z + 1))))
-            self.bucket.retry(lambda b2: b2.put(COMPLETE, data, hashlib.sha1(data).hexdigest()))
+            self.bucket.put(COMPLETE, encode(dict(levels=list(range(z + 1)))), **JSON)
 
     def run(self):
         stored = self.bucket.list()
         self.stored = sum(size for size, _ in stored.values())
         for name, info in self.progress.objects().items():
-            require(stored.get(name) == info, f'{name} is missing or changed in B2')
+            require(stored.get(name) == info, f'{name} is missing or changed in the bucket')
         put_sheets(self.bucket, stored)
         for z in LEVELS:
             self.level(z)
@@ -475,10 +414,9 @@ def put_sheets(bucket, stored):
         index = read_index(bucket, stored[ROOT + 'sheets.json'][0])
     else:
         index = sheets()
-        bucket.put(ROOT + 'sheets.json', encode(dict(credit='Kadaster', sheets=index)))
-    headers = {'Content-Type': 'application/json', 'X-Bz-Info-b2-content-encoding': 'gzip'}
+        bucket.put(ROOT + 'sheets.json', encode(dict(credit='Kadaster', sheets=index)), **JSON)
     with ThreadPoolExecutor(PACKS) as pool:
-        jobs = [pool.submit(bucket.put, name, data, **headers)
+        jobs = [pool.submit(bucket.put, name, data, **JSON, **{'Content-Encoding': 'gzip'})
                 for name, data in squares(index).items() if name not in stored]
     for job in jobs:
         job.result()
@@ -511,11 +449,14 @@ def uncovered(index, z, tables):
 
 def check(esri, bucket, progress, samples=1000):
     """Compare the whole archive with the lookup tables, and samples of it with Esri."""
-    stored, objects = bucket.list(ROOT), progress.objects()
+    everything, objects = bucket.list(), progress.objects()   # also checks every storage class
+    stored = {name: info for name, info in everything.items() if name.startswith(ROOT)}
     index = read_index(bucket, stored[ROOT + 'sheets.json'][0])
-    expected = objects.keys() | squares(index).keys() | {ROOT + 'sheets.json'}
+    expected = objects.keys() | squares(index).keys() | LEFTOVERS | {COMPLETE, ROOT + 'sheets.json'}
     require(stored.keys() - {ROOT + 'manifest.json'} == expected
-            and all(stored[name] == info for name, info in objects.items()), 'B2 differs from the tables')
+            and all(stored[name] == info for name, info in objects.items()), 'The bucket differs from the tables')
+    print(f'{len(everything)} objects, {sum(size for size, _ in everything.values()) / GB:.2f} GB, all in one '
+          f'data centre. Useless leftovers: {sorted(LEFTOVERS)}', flush=True)
     counts, copied, skipped, gaps = [], [], [], []
     for z in LEVELS:
         want = wanted(progress, z)
@@ -564,7 +505,7 @@ def check(esri, bucket, progress, samples=1000):
     require(all(empty), f'Skipped maps at {[p for p, ok in zip(places, empty) if not ok][:20]}')
     bucket.put(ROOT + 'manifest.json', encode(dict(
         services=SERVICES, counts=counts, packs=len(objects), gaps=gaps,
-        count_order=['absent', 'skipped', 'transparent', 'white', 'image'])))
+        count_order=['absent', 'skipped', 'transparent', 'white', 'image'])), **JSON)
 
 
 def main():
