@@ -122,13 +122,15 @@ export class Tiles {
     clearTimeout(this.timer)
     const now = Date.now()
     const due: number[] = []
-    this.cancelStale(due)
-    if (this.show(this.screen, PARALLEL, due)) {
+    if (this.show(this.screen, PARALLEL, due))
       due.push(
         this.load(this.squares, this.square, PARALLEL, signal => this.archive.sheets(this.square, signal)),
       )
-      // Preloading waits until everything to draw is there and the map has come to rest.
-      if (this.show(this.edge, PARALLEL_LATER, due) && this.isDone([...this.screen, ...this.edge])) {
+    else if (this.running.size >= PARALLEL) this.cancelStale(due)
+    // The rest starts when the screen is there. On a slow connection it would only take bandwidth away.
+    if (!this.isLoading(this.screen)) {
+      this.show(this.edge, PARALLEL_LATER, due)
+      if (!this.isLoading(this.edge)) {
         due.push(this.calmAt)
         if (this.calmAt <= Date.now()) this.preload(due)
       }
@@ -153,7 +155,6 @@ export class Tiles {
 
   /** Requests are not cancelled at once, because that closes a connection and a new one takes long to open. */
   private cancelStale(due: number[]) {
-    if (this.running.size < PARALLEL_LATER || this.isDone(this.screen)) return
     const packs = this.screen.map(place => this.packs.get(nameOf(place)))
     const needed = new Set<Task | undefined>([...packs, ...this.picturesOf(this.screen)])
     for (const { tasks, since, abort } of this.running) {
@@ -179,8 +180,8 @@ export class Tiles {
     }
   }
 
-  private isDone(places: Place[]): boolean {
-    return !places.some(place => ['loading', 'failed'].includes(this.find(place).state))
+  private isLoading(places: Place[]): boolean {
+    return places.some(place => this.find(place).state === 'loading')
   }
 
   private picturesOf(places: Place[]): Picture[] {
