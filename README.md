@@ -16,7 +16,7 @@ The app is a folder of static files. There is no server. The page reads the buck
 | ---------------------------------------------- | -------------------------------------------------------------------------- |
 | `src/main.ts`                                  | Holds the year and the view, saves them and connects the parts             |
 | `src/input.ts`                                 | All fingers, on the map and on the timeline, and the glide after a release |
-| `src/map.ts`                                   | Draws the map and the grid, and decides when a new year is ready to show   |
+| `src/map.ts`                                   | Draws the map and the grid, and says which tiles are needed now and later  |
 | `src/timeline.ts`                              | The year tape                                                              |
 | `src/tiles.ts`                                 | Decides what to fetch and keeps it in memory                               |
 | `src/archive.ts`                               | Packs, images and sheets, from the phone or from the bucket                |
@@ -24,7 +24,9 @@ The app is a folder of static files. There is no server. The page reads the buck
 | `src/catalog.ts`                               | The tile grid, the map series and the sheets                               |
 | `src/update.ts`, `src/sw/sw.ts`                | The offline copy of the app and the update notice                          |
 
-A pack starts with tables that say which image each of its 64 tiles shows in every year. After that every image is one request for a range of bytes. Nothing changes under its name, so the phone fetches it once.
+A pack starts with tables that say which image each of its 64 tiles shows in every year. After that the app reads ranges of bytes, each with several images that lie close together. Nothing changes under its name, so the phone fetches it once.
+
+The app loads in stages. First the screen, then a coarse map of the surroundings and one tile around the screen. When those are there too and the map is at rest, it preloads to the phone: three tiles around, the next level in, one level out, and twelve nearby years.
 
 Nothing in the app runs on a third-party package. The icons in `public/` are drawn from `icon.svg`.
 

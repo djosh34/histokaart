@@ -11,7 +11,7 @@ import { watchForUpdates } from './update.ts'
 
 const SAVED = 'histokaart'
 /** A tape that rests this long on a year has chosen it. */
-const PAUSE = 150
+const PAUSE = 80
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const band = element('band')

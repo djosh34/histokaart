@@ -60,14 +60,13 @@ export function makePack(images: Buffer[], code: (tile: number, service: number)
   return Buffer.concat([head, ...images])
 }
 
-const EDITION_COUNT = EDITIONS.length
+/** The real images are about this large. It decides which ones the app fetches together. */
+const IMAGE_SIZE = 20_000
+/** As in the real packs, the images of one edition lie together. Image `edition * 64 + tile` is a tile in an edition. */
 const imageCode = (tile: number, service: number) =>
-  4 + tile * EDITION_COUNT + EDITIONS.indexOf(editionOf(yearOf(service)))
-const imagesAt = (level: number) => {
-  const perEdition = EDITIONS.map(year => png(colourOf(year, level)))
-  return Array.from({ length: 64 }, () => perEdition).flat()
-}
-/** Image `tile * 7 + edition` is the tile in that edition. */
+  4 + EDITIONS.indexOf(editionOf(yearOf(service))) * 64 + tile
+const imagesAt = (level: number) =>
+  EDITIONS.flatMap(year => Array<Buffer>(64).fill(Buffer.concat([png(colourOf(year, level))], IMAGE_SIZE)))
 const packFor = remember((level: number) => makePack(imagesAt(level), imageCode))
 /** Every other row of tiles has no map. */
 export const stripes = (level: number) =>
@@ -77,12 +76,16 @@ export const GAPS = makePack([], () => 0)
 export class FakeBucket {
   /** Reads since the last reset, in order: `9/2354-2355 tables` or `9/2354-2355 image 12`. */
   log: string[] = []
+  /** Requests for images. One can bring many. */
+  requests = 0
   /** Lets a test change the pack at a level. Undefined means that it is not in the bucket. */
   onPack: (level: number, pack: Buffer, name: string) => Buffer | undefined = (_level, pack) => pack
   /** The levels that the archive says are completely copied. */
   complete: number[] = []
   /** Sends something else than an image. */
   damaged = false
+  /** Lets a test change what arrives. */
+  onBytes: (bytes: Buffer) => Buffer = bytes => bytes
   /** Lets a test hold back an image. */
   onImage: (image: {
     level: number
@@ -101,8 +104,8 @@ export class FakeBucket {
 
   server = createServer((request, response) => {
     this.answer(request, response).catch(error => {
-      response.writeHead(500).end()
-      console.error(error)
+      response.writeHead(500, { 'access-control-allow-origin': '*' }).end()
+      if (!String(error).includes('by the test')) console.error(error)
     })
   })
 
@@ -119,15 +122,15 @@ export class FakeBucket {
     if (!isSigned(url, this.access)) return response.writeHead(403).end()
     const name = url.pathname.replace('/maps/tiles/v1/', '')
     const [first, last] = request.headers.range?.match(/\d+/g)?.map(Number) ?? []
-    const object = await this.object(name, first)
+    const object = await this.object(name, first, last)
     if (!object) return response.writeHead(404).end()
     if (first === undefined) return response.writeHead(200).end(object)
     if (first && this.damaged) return response.writeHead(206).end('not an image')
-    response.writeHead(206).end(object.subarray(first, last! + 1))
+    response.writeHead(206).end(this.onBytes(Buffer.from(object.subarray(first, last! + 1))))
   }
 
-  private async object(name: string, first?: number): Promise<Buffer | undefined> {
-    const [level, column] = [Number(name.split('/')[0]), Number(name.split('-')[1])]
+  private async object(name: string, first?: number, last?: number): Promise<Buffer | undefined> {
+    const level = Number(name.split('/')[0])
     if (Number.isNaN(level)) {
       this.log.push(name)
       return Buffer.from(
@@ -137,20 +140,19 @@ export class FakeBucket {
     const pack = this.onPack(level, packFor(level), name)
     if (!first) this.log.push(`${name} tables`)
     else if (pack) {
+      this.requests++
       const table = 12 + 64 * SERVICES * 2
-      const number = Array.from({ length: pack.readUInt32LE(8) }, (_, i) =>
-        pack.readUInt32LE(table + 4 * i),
-      ).indexOf(first)
-      this.log.push(`${name} image ${number}`)
-      const tile = Math.floor(number / EDITION_COUNT)
-      const row = Number(name.split(/[/-]/)[1]) * 8 + (tile >> 3)
-      await this.onImage({
-        level,
-        row,
-        edition: EDITIONS[number % EDITION_COUNT]!,
-        column: column * 8 + (tile % 8),
-        number,
-      })
+      const [packRow, packColumn] = name.split(/[/-]/).slice(1).map(Number)
+      const holds: unknown[] = []
+      for (let number = 0; number < pack.readUInt32LE(8); number++) {
+        if (pack.readUInt32LE(table + 4 * number) < first || pack.readUInt32LE(table + 4 * number) > last!)
+          continue
+        this.log.push(`${name} image ${number}`)
+        const tile = number % 64
+        const [row, column] = [packRow! * 8 + (tile >> 3), packColumn! * 8 + (tile & 7)]
+        holds.push(this.onImage({ level, edition: EDITIONS[number >> 6]!, row, column, number }))
+      }
+      await Promise.all(holds)
     }
     return pack
   }

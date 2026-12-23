@@ -2,7 +2,7 @@
 import type { Bucket } from './bucket.ts'
 import type { Sheet } from './catalog.ts'
 import { type Pack, readPack } from './pack.ts'
-import { kept } from './store.ts'
+import { inTime, store, stored } from './store.ts'
 
 const ROOT = 'tiles/v1/'
 /** Holds the tables of nearly every pack. */
@@ -19,49 +19,61 @@ export class Archive {
   }
 
   /** The tables of a pack. `gap`: the source has no maps there. `absent`: they are not copied yet. */
-  async pack(level: number, name: string, signal: AbortSignal): Promise<Pack | 'gap' | 'absent'> {
-    const object = `${ROOT}${level}/${name}`
-    const read = async () => {
-      const start = await this.bucket.read(object, signal, 0, HEAD - 1)
+  async pack(name: string, signal: AbortSignal): Promise<Pack | 'gap' | 'absent'> {
+    const kept = await stored(name)
+    if (kept && !kept.byteLength) return 'gap'
+    const tables = kept && tablesOf(kept)
+    if (tables) return tables
+    let head = await this.read(name, signal, 0, HEAD - 1)
+    if (!head) {
       // A missing pack says nothing until its level is finished. After that it is a gap, and an empty file marks it.
-      if (!start) return (await this.finished()).includes(level) ? new ArrayBuffer(0) : undefined
-      const size = readPack(start)
-      return typeof size === 'number' ? this.bucket.read(object, signal, 0, size - 1) : start
+      if (!(await this.finished()).includes(Number(name.split('/')[0]))) return 'absent'
+      store(name, new ArrayBuffer(0))
+      return 'gap'
     }
-    const pack = await kept(`${level}/${name}`, read, head => {
-      const tables = head.byteLength ? readPack(head) : 'gap'
-      if (typeof tables === 'number') throw new Error('Short pack')
-      return tables
-    })
-    return pack ?? 'absent'
+    const size = readPack(head)
+    if (typeof size === 'number') head = await this.read(name, signal, 0, size - 1)
+    const pack = head && tablesOf(head)
+    if (!pack) throw new Error('Short pack')
+    store(name, head!)
+    return pack
   }
 
-  async image(
-    level: number,
+  /** An image that is on the phone. Undefined when it is not, or when it is damaged. */
+  async image(name: string, number: number): Promise<ImageBitmap | undefined> {
+    const file = await stored(`${name}/${number}`)
+    return file && inTime(decode(file))
+  }
+
+  /** Fetches the images `first` through `last` of a pack with one request, and stores them on the phone. Skips damaged ones. */
+  async fetch(
     name: string,
     { offsets }: Pack,
-    number: number,
+    first: number,
+    last: number,
     signal: AbortSignal,
-  ): Promise<ImageBitmap> {
-    const read = () =>
-      this.bucket.read(`${ROOT}${level}/${name}`, signal, offsets[number]!, offsets[number + 1]! - 1)
-    const image = await kept(`${level}/${name}/${number}`, read, file => {
-      const type = new Uint8Array(file)[0] === 0x89 ? 'image/png' : 'image/jpeg'
-      return createImageBitmap(new Blob([file], { type }))
-    })
-    if (!image) throw new Error('The pack is gone')
-    return image
+  ): Promise<Map<number, ArrayBuffer>> {
+    const start = offsets[first]!
+    const bytes = await this.read(name, signal, start, offsets[last + 1]! - 1)
+    if (!bytes) throw new Error('The pack is gone')
+    const files = new Map<number, ArrayBuffer>()
+    for (let number = first; number <= last; number++) {
+      const file = bytes.slice(offsets[number]! - start, offsets[number + 1]! - start)
+      if (!typeOf(file)) continue
+      files.set(number, file)
+      store(`${name}/${number}`, file)
+    }
+    return files
   }
 
   /** The map sheets that touch a square of level 8 tiles. */
   async sheets(name: string, signal: AbortSignal): Promise<Sheet[]> {
-    const read = () => this.bucket.read(`${ROOT}sheets/${name}.json`, signal)
-    const sheets = await kept(
-      `sheets/${name}`,
-      read,
-      file => JSON.parse(new TextDecoder().decode(file)).sheets as Sheet[],
-    )
-    return sheets ?? []
+    const kept = await stored(`sheets/${name}`)
+    const file = kept ?? (await this.read(`sheets/${name}.json`, signal))
+    if (!file) return []
+    const { sheets } = JSON.parse(new TextDecoder().decode(file))
+    if (!kept) store(`sheets/${name}`, file)
+    return sheets
   }
 
   /** The copy may have finished more levels since the last look. */
@@ -77,11 +89,32 @@ export class Archive {
 
   private async readComplete(): Promise<number[]> {
     try {
-      const file = await this.bucket.read(`${ROOT}complete.json`, AbortSignal.timeout(TIMEOUT))
+      const file = await this.read('complete.json')
       return file ? JSON.parse(new TextDecoder().decode(file)).levels : []
     } catch (error) {
       this.complete = undefined
       throw error
     }
   }
+
+  private read(name: string, signal = AbortSignal.timeout(TIMEOUT), first?: number, last?: number) {
+    return this.bucket.read(ROOT + name, signal, first, last)
+  }
 }
+
+/** Undefined when a file is too short or not a pack. */
+function tablesOf(file: ArrayBuffer): Pack | undefined {
+  try {
+    const pack = readPack(file)
+    return typeof pack === 'number' ? undefined : pack
+  } catch {
+    return undefined
+  }
+}
+
+function typeOf(file: ArrayBuffer): string | undefined {
+  const [first] = new Uint8Array(file)
+  return first === 0x89 ? 'image/png' : first === 0xff ? 'image/jpeg' : undefined
+}
+
+export const decode = (file: ArrayBuffer) => createImageBitmap(new Blob([file], { type: typeOf(file) }))

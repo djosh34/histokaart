@@ -86,15 +86,20 @@ export class App {
     return this.page.evaluate(() => JSON.parse(localStorage.getItem('histokaart')!))
   }
 
-  /** Waits until what was fetched is on the phone. */
-  async stored(files: number) {
-    const count = () =>
-      this.page.evaluate(async () => {
-        const names = (await caches.keys()).filter(name => name.startsWith('histokaart-maps-'))
-        const lists = await Promise.all(names.map(async name => (await caches.open(name)).keys()))
-        return lists.flat().length
-      })
-    await expect.poll(count).toBeGreaterThanOrEqual(files)
+  /** Waits until the app has nothing left to fetch, also not for later. */
+  async idle(bucket: FakeBucket) {
+    for (let before = -1; before !== bucket.log.length; await this.page.waitForTimeout(800))
+      before = bucket.log.length
+  }
+
+  /** Spreads or closes two fingers around the middle of the screen. */
+  async pinch(from: number, to: number) {
+    await this.finger(1, 'down', 195, 422 - from)
+    await this.finger(2, 'down', 195, 422 + from)
+    await this.finger(1, 'move', 195, 422 - to)
+    await this.finger(2, 'move', 195, 422 + to)
+    await this.finger(1, 'up', 195, 422 - to)
+    await this.finger(2, 'up', 195, 422 + to)
   }
 
   colourAt(x: number, y: number): Promise<Colour> {
