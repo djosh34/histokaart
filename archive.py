@@ -45,6 +45,8 @@ def request(url, data=None, headers=None, *, service='B2'):
         allowed |= host.endswith('.backblaze.com')
     if service == 'PDOK':
         allowed = host == 'service.pdok.nl'
+    if service == 'Esri':
+        allowed = host == 'services.arcgis.com'
     require(allowed and target.scheme == 'https' and target.netloc == host,
             'Unexpected HTTPS endpoint')
     # Never follow a redirect with credentials or print a remote error body.
@@ -53,7 +55,7 @@ def request(url, data=None, headers=None, *, service='B2'):
         path = target.path + ('?' + target.query if target.query else '')
         conn.request('GET' if data is None else 'POST', path, data, headers or {})
         response = conn.getresponse()
-        require(response.status == 200, f'{service} HTTP {response.status}')
+        require(response.status in (200, 206), f'{service} HTTP {response.status}')
         yield response
     finally:
         conn.close()
@@ -95,7 +97,7 @@ class B2:
     def inventory(self):
         # Single-part uploads only. Stop on any unaccounted versions or parts.
         require(not self.call('b2_list_unfinished_large_files')['files'], 'Unfinished B2 uploads')
-        listing = self.call('b2_list_file_versions', maxFileCount=1000)
+        listing = self.call('b2_list_file_versions', maxFileCount=1000, prefix='sources/')
         files = listing['files']
         objects = {f['fileName']: (f['contentLength'], f['contentSha1']) for f in files}
         require(not listing['nextFileName'] and len(objects) == len(files)

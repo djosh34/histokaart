@@ -1,0 +1,180 @@
+from collections import Counter
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import tijdreis as t
+
+WHITE, CLEAR = b'\xff\xd8white', b'\x89Pclear'
+BLANK = {hashlib.sha256(CLEAR).hexdigest()[:16]: 2, hashlib.sha256(WHITE).hexdigest()[:16]: 3}
+
+
+class Esri:
+    """Services 0 and 1 share a bundle, 2 differs, 3 has no tiles. The map is one level 0 tile."""
+
+    def __init__(self):
+        self.pace = t.Pace()
+        self.stopped = False
+        self.asked = Counter()
+
+    def tile(self, s, z, row, col):
+        if s == 3 or row >> z == 38:
+            return None
+        if (row >> z, col >> z) != (36, 36):
+            return CLEAR if col >> z < 36 else WHITE
+        return b'\xff\xd8%d %d %d %d' % (s // 2, z, row, col)
+
+    def get(self, *place):
+        self.asked[place] += 1
+        data = self.tile(*place)
+        return None if data is None else f'tag {place[0] // 2}', data
+
+
+class Bucket:
+    def __init__(self):
+        self.files, self.fail = {}, 0
+
+    def list(self, prefix=''):
+        return {k: (len(v), hashlib.sha1(v).hexdigest()) for k, v in self.files.items()
+                if k.startswith(prefix)}
+
+    def put(self, name, data):
+        if self.fail:
+            self.fail -= 1
+            raise t.Stop('B2 down')
+        assert self.files.setdefault(name, data) == data
+        return len(data), hashlib.sha1(data).hexdigest()
+
+    def read(self, name, first, last):
+        return self.files[name][first:last + 1]
+
+
+class Copy(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / 'progress.db'
+        ring = [[x, y] for x, y in [(0, 400000), (0, 500000), (100000, 500000), (100000, 400000), (0, 400000)]]
+        index = [dict(series='Test', sheet='1', zoom=[0, 1], rings=[ring], **{'from': 1815, 'through': 1816})]
+        for name, value in dict(SERVICES=['1815', '1816', '1817', '1818'], LEVELS=range(3), RATE=10**6,
+                                BLANK=BLANK, sheets=lambda: index).items():
+            change = patch.object(t, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+        self.esri, self.bucket = Esri(), Bucket()
+
+    def run_copy(self):
+        self.progress = t.Progress(self.path)
+        t.Copy(self.esri, self.bucket, self.progress).run(t.LEVELS)
+
+    def lookup(self, s, z, row, col):
+        data = self.bucket.files[t.pack_name(z, row >> 3, col >> 3)]
+        codes, offsets = t.unpack(data)
+        code = codes[(row % 8 * 8 + col % 8) * 4 + s]
+        return data[offsets[code - 4]:offsets[code - 3]] if code >= 4 else code
+
+    def test_every_map_tile_resolves_to_its_original(self):
+        self.run_copy()
+        for z in range(3):
+            for row in range(36 << z, 37 << z):
+                for col in range(36 << z, 37 << z):
+                    for s in range(3):
+                        self.assertEqual(self.lookup(s, z, row, col), self.esri.tile(s, z, row, col))
+                    self.assertEqual(self.lookup(3, z, row, col), 0 if z == 0 else 1)
+        self.assertEqual([self.lookup(0, 0, 36, c) for c in (35, 37)], [2, 3])
+        self.assertEqual(self.lookup(0, 0, 38, 36), 0)
+        t.check(self.esri, self.bucket, self.progress, samples=50)
+        self.assertIn('tiles/v1/manifest.json', self.bucket.files)
+
+    def test_identical_images_are_requested_and_stored_once(self):
+        with patch.object(t.random, 'random', return_value=1):
+            self.run_copy()
+        data = self.bucket.files[t.pack_name(2, 18, 18)]
+        self.assertEqual(data.count(b'\xff\xd80 2 144 144'), 1)
+        both = [p for p in self.esri.asked if p[0] == 0 and (1, *p[1:]) in self.esri.asked and p[1] == 2]
+        self.assertLessEqual(len(both), 9)   # only the first request per pack, to learn the ETag
+        self.assertEqual(max(self.esri.asked.values()), 1)
+
+    def test_restart_continues_after_failed_upload(self):
+        self.bucket.put('tiles/v1/sheets.json', b'{}')
+        self.bucket.fail = 1
+        with self.assertRaisesRegex(t.Stop, 'B2 down'):
+            self.run_copy()
+        self.esri.stopped = False
+        self.run_copy()
+        packs = len(self.bucket.files)
+        self.esri.asked.clear()
+        self.run_copy()
+        self.assertEqual((len(self.bucket.files), len(self.esri.asked)), (packs, 0))
+        self.bucket.files.popitem()
+        with self.assertRaisesRegex(t.Stop, 'missing or changed'):
+            self.run_copy()
+
+    def test_wrong_etag_group_stops(self):
+        with patch.object(t.random, 'random', return_value=0), \
+                patch.object(self.esri, 'tile', lambda *p: b'\xff\xd8%d %d %d %d' % p):
+            with self.assertRaisesRegex(t.Stop, 'Equal ETags'):
+                self.run_copy()
+
+    def test_budget(self):
+        with patch.object(t, 'STORAGE', 100), self.assertRaisesRegex(t.Stop, r'US\$4'):
+            self.run_copy()
+
+    def test_check_finds_a_skipped_map(self):
+        self.run_copy()
+        with patch.object(self.esri, 'tile', lambda *p: b'\xff\xd8map'), \
+                self.assertRaisesRegex(t.Stop, 'Skipped maps|differs'):
+            t.check(self.esri, self.bucket, self.progress, samples=50)
+
+
+class Sheets(unittest.TestCase):
+    def test_editions_and_years(self):
+        ring = [[0, 0], [0, 10], [10, 10], [10, 0], [0, 0]]
+        shown = dict(kaartserie_naam='Bonnebladen', identificatie='b348', naam='AMSTERDAM II',
+                     beschikbare_uitgaven='1902, 1894', F1893='', F1894='x', F1895='x')
+        got = t.sheet(dict(attributes=shown, geometry=dict(rings=[ring])), [9, 11])
+        self.assertEqual((got['editions'], got['from'], got['through']), ([1894, 1902], 1894, 1895))
+        self.assertIsNone(t.sheet(dict(attributes=dict(shown, F1894='', F1895=None)), [9, 11]))
+        x, y = t.inside([ring])
+        self.assertTrue(0 < x < 10 and 0 < y < 10)
+
+
+class Reply:
+    def __init__(self, status, data=b'', **headers):
+        self.status, self.data, self.headers = status, data, headers
+
+    def read(self):
+        return self.data
+
+    def getheader(self, name):
+        return self.headers.get(name.replace('-', ''))
+
+
+class Requests(unittest.TestCase):
+    def ask(self, *replies):
+        self.esri = t.Esri()
+        with patch.object(t.http.client, 'HTTPSConnection') as connection, \
+                patch.object(t.time, 'sleep'):
+            connection.return_value.getresponse.side_effect = replies
+            return self.esri.get(0, 1, 2, 3)
+
+    def test_throttle_slows_down_then_succeeds(self):
+        reply = self.ask(Reply(429, RetryAfter='7'), OSError(), Reply(200, b'{"error":1}'),
+                         Reply(200, WHITE, ETag='tag'))
+        self.assertEqual(reply, ('tag', WHITE))
+        self.assertLess(self.esri.pace.rate, t.RATE * 0.6)
+
+    def test_missing_tile(self):
+        self.assertEqual(self.ask(Reply(404)), (None, None))
+
+    def test_refusal_stops_all_requests(self):
+        with self.assertRaises(t.Refused):
+            self.ask(Reply(403))
+        with patch.object(t.time, 'sleep'), self.assertRaisesRegex(t.Stop, 'stopped'):
+            self.esri.get(0, 1, 2, 3)
+
+
+if __name__ == '__main__':
+    unittest.main()
