@@ -21,7 +21,7 @@ const PARALLEL_LATER = 3
 /** Preloading starts when nothing new was asked for during this time. */
 const CALM = 250
 /** Images this close together come with one request. Most of a request is waiting, the size hardly matters. */
-const NEAR = 300_000
+const NEAR = 100_000
 /** Smaller requests show something sooner on a slow connection. */
 const LARGEST = 600_000
 /** Decoded images take 256 kB each. A phone screen with its edge needs about 40. */
@@ -37,8 +37,8 @@ export class Tiles {
   private squares = new Map<string, Entry<Sheet[]>>()
   private pictures = new Map<string, Picture>()
   private images = new Map<string, ImageBitmap>()
-  private wanted: Place[] = []
-  private tables: Place[] = []
+  private screen: Place[] = []
+  private edge: Place[] = []
   private later: Place[] = []
   private square = ''
   private calmAt = 0
@@ -87,12 +87,12 @@ export class Tiles {
   }
 
   /**
-   * Replaces what the map needs, most important first. `wanted` is for the screen. Of the places in `tables` it only
-   * finds out which image they have. The images of `later` go to the phone once the screen is done.
+   * Replaces what the map needs, in stages and each with the most important place first: what is on screen, what lies
+   * around it and should be ready to draw, and what only goes to the phone for later.
    */
-  want(wanted: Place[], tables: Place[], later: Place[], x: number, y: number) {
-    this.wanted = wanted
-    this.tables = tables
+  want(screen: Place[], edge: Place[], later: Place[], x: number, y: number) {
+    this.screen = screen
+    this.edge = edge
     this.later = later
     this.square = squareAt(x, y)
     this.calmAt = Date.now() + CALM
@@ -109,36 +109,45 @@ export class Tiles {
     this.pump()
   }
 
-  /** Starts what can start now. Runs again after every request, and when something is due. */
+  /** Starts what can start now, in stages. Runs again after every request, and when something is due. */
   private pump() {
     clearTimeout(this.timer)
-    const { square } = this
-    const due = this.loadPacks(this.wanted, PARALLEL)
-    if (square) due.push(this.load(this.squares, square, PARALLEL, () => this.archive.sheets(square)))
-    due.push(...this.loadPacks(this.tables, PARALLEL))
+    const due: number[] = []
+    if (this.show(this.screen, due)) {
+      due.push(this.load(this.squares, this.square, PARALLEL, () => this.archive.sheets(this.square)))
+      // Preloading waits until everything to draw is there and the map has come to rest.
+      if (this.show(this.edge, due) && this.isDone([...this.screen, ...this.edge])) {
+        due.push(this.calmAt)
+        if (this.calmAt <= Date.now()) this.preload(due)
+      }
+    }
+    const next = Math.min(...due.filter(time => time > Date.now()))
+    if (next < Number.POSITIVE_INFINITY) this.timer = window.setTimeout(() => this.pump(), next - Date.now())
+  }
 
-    const pictures = this.picturesOf(this.wanted).filter(({ key }) => !this.images.has(key))
+  /** Gets places ready to draw. Returns whether every request for them has left, so that others can follow. */
+  private show(places: Place[], due: number[]): boolean {
+    due.push(...this.loadPacks(places, PARALLEL))
+    const pictures = this.picturesOf(places).filter(({ key }) => !this.images.has(key))
     this.look(pictures, async picture => {
       const image = await this.archive.image(picture.name, picture.number)
       if (image) this.keep(picture, image)
       return Boolean(image)
     })
     due.push(...this.fetch(pictures, PARALLEL, true))
-
-    // Preloading waits until the screen is done and the map has come to rest.
-    if (!this.wanted.some(place => ['loading', 'failed'].includes(this.find(place).state))) {
-      due.push(this.calmAt)
-      if (this.calmAt <= Date.now()) due.push(...this.preload())
-    }
-    const next = Math.min(...due.filter(time => time > Date.now()))
-    if (next < Number.POSITIVE_INFINITY) this.timer = window.setTimeout(() => this.pump(), next - Date.now())
+    const hasLeft = ({ on, busy, failures }: Picture) => on && (busy || failures > 0)
+    return !places.some(place => this.lookup(place).state === 'loading') && pictures.every(hasLeft)
   }
 
-  private preload(): number[] {
-    const due = this.loadPacks(this.later, PARALLEL_LATER)
+  private preload(due: number[]) {
+    due.push(...this.loadPacks(this.later, PARALLEL_LATER))
     const pictures = this.picturesOf(this.later).filter(({ on }) => on !== 'phone')
     this.look(pictures, ({ key }) => isStored(key))
-    return [...due, ...this.fetch(pictures, PARALLEL_LATER, false)]
+    due.push(...this.fetch(pictures, PARALLEL_LATER, false))
+  }
+
+  private isDone(places: Place[]): boolean {
+    return !places.some(place => ['loading', 'failed'].includes(this.find(place).state))
   }
 
   private picturesOf(places: Place[]): Picture[] {

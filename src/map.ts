@@ -128,23 +128,18 @@ export function mountMap(
     fetchedYear = state.year
     const { year, zoom } = state
     const level = levelFor(zoom)
-    const wanted: Place[] = []
-    const tables: Place[] = []
-    for (const place of [...cells(year), ...cells(year, zoom, level, EDGE.ready)]) {
-      // Where the archive has no copy yet, or the bucket cannot be reached, a coarser map stands in. The tables of all
-      // coarser levels come at once, because one level at a time would take a round trip each. The image comes only
-      // from the finest level that has one.
-      let best = place
-      while (best.level > 0 && ['absent', 'failed'].includes(tiles.find(best).state)) {
-        if (tiles.find(best).state === 'failed') wanted.push(best)
-        best = parent(best)
-      }
-      wanted.push(best)
-      if (best !== place) for (let above = place; above.level > 0; tables.push(above)) above = parent(above)
-    }
-    // A few coarse tiles of the surroundings, last. They fill the screen when someone zooms out.
-    if (level > 3) wanted.push(...cells(year, zoom - 2.5, Math.max(0, level - 4)))
-    tiles.want(wanted, tables, nextViews(), state.x, state.y)
+    const edge = cells(year, zoom, level, EDGE.ready).flatMap(withFallbacks)
+    // A few coarse tiles of the surroundings fill the screen when someone zooms out.
+    if (level > 3) edge.push(...cells(year, zoom - 2.5, Math.max(0, level - 4)))
+    tiles.want(cells(year).flatMap(withFallbacks), edge, nextViews(), state.x, state.y)
+  }
+
+  /** Where the archive has no copy yet, or the bucket cannot be reached, a coarser map stands in. */
+  function withFallbacks(place: Place): Place[] {
+    const list = [place]
+    const isMissing = (place: Place) => ['absent', 'failed'].includes(tiles.find(place).state)
+    for (let last = place; last.level > 0 && isMissing(last); list.push(last)) last = parent(last)
+    return list
   }
 
   /** Where someone can go from here: further along, out, in, or to another year. */

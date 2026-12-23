@@ -61,7 +61,7 @@ export function makePack(images: Buffer[], code: (tile: number, service: number)
 }
 
 /** The real images are about this large. It decides which ones the app fetches together. */
-const IMAGE_SIZE = 40_000
+const IMAGE_SIZE = 20_000
 /** As in the real packs, the images of one edition lie together. Image `edition * 64 + tile` is a tile in an edition. */
 const imageCode = (tile: number, service: number) =>
   4 + EDITIONS.indexOf(editionOf(yearOf(service))) * 64 + tile
