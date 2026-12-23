@@ -45,7 +45,7 @@ export class Archive {
     return file && decode(file).catch(() => undefined)
   }
 
-  /** Fetches the images `first` through `last` of a pack with one request, and stores them on the phone. */
+  /** Fetches the images `first` through `last` of a pack with one request, and stores them on the phone. Skips damaged ones. */
   async fetch(
     name: string,
     { offsets }: Pack,
@@ -58,10 +58,10 @@ export class Archive {
     const files = new Map<number, ArrayBuffer>()
     for (let number = first; number <= last; number++) {
       const file = bytes.slice(offsets[number]! - start, offsets[number + 1]! - start)
-      if (!typeOf(file)) throw new Error('Not an image')
+      if (!typeOf(file)) continue
       files.set(number, file)
+      store(`${name}/${number}`, file)
     }
-    for (const [number, file] of files) store(`${name}/${number}`, file)
     return files
   }
 

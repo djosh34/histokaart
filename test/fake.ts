@@ -84,6 +84,8 @@ export class FakeBucket {
   complete: number[] = []
   /** Sends something else than an image. */
   damaged = false
+  /** Lets a test change what arrives. */
+  onBytes: (bytes: Buffer) => Buffer = bytes => bytes
   /** Lets a test hold back an image. */
   onImage: (image: {
     level: number
@@ -124,7 +126,7 @@ export class FakeBucket {
     if (!object) return response.writeHead(404).end()
     if (first === undefined) return response.writeHead(200).end(object)
     if (first && this.damaged) return response.writeHead(206).end('not an image')
-    response.writeHead(206).end(object.subarray(first, last! + 1))
+    response.writeHead(206).end(this.onBytes(Buffer.from(object.subarray(first, last! + 1))))
   }
 
   private async object(name: string, first?: number, last?: number): Promise<Buffer | undefined> {

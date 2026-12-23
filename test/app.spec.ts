@@ -266,6 +266,19 @@ test.describe('images', () => {
     await new App(page).shows(1900, 9)
   })
 
+  test('one damaged image does not keep its neighbours away', async ({ page, site }) => {
+    // Each request for several images loses its first one.
+    site.bucket.onBytes = bytes =>
+      bytes.length > 20_000 && bytes[0] === 0x89 ? bytes.fill(0, 0, 100) : bytes
+    await page.goto(site.url)
+    const app = new App(page)
+    const colours = async () =>
+      (await Promise.all([80, 195, 310].map(x => app.colourAt(x, 422)))).map(colour => colour.join())
+    await expect.poll(colours).toContain(colourOf(1900, 9).join())
+    site.bucket.onBytes = bytes => bytes
+    await app.shows(1900, 9)
+  })
+
   test('damaged tables on the phone are fetched again', async ({ app, site }) => {
     await app.idle(site.bucket)
     await app.page.evaluate(async () => {

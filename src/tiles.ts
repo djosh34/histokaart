@@ -25,7 +25,7 @@ const CALM = 250
 /** Images this close together come with one request. Most of a request is waiting, the size hardly matters. */
 const NEAR = 100_000
 /** Smaller requests show something sooner on a slow connection. */
-const LARGEST = 600_000
+const LARGEST = 250_000
 /** Decoded images take 256 kB each. A phone screen with its edge needs about 40. */
 const KEEP_IMAGES = 300
 /** Tables take about 40 kB each. */
@@ -215,15 +215,18 @@ export class Tiles {
       const last = range.at(-1)!.number
       this.run(range, async () => {
         const files = await this.archive.fetch(name, pack, first, last)
-        if (show)
-          await Promise.all(
-            range.map(async picture => this.keep(picture, await decode(files.get(picture.number)!))),
-          )
         // What lies in between came along. It belongs to a place or a year nearby.
         for (const number of files.keys()) {
           const picture = this.packs.get(name)?.pictures?.get(number)
           if (picture) picture.on = 'phone'
         }
+        await Promise.all(
+          range.map(async picture => {
+            const file = files.get(picture.number)
+            if (!file) throw new Error('Not an image')
+            if (show) this.keep(picture, await decode(file))
+          }),
+        )
       })
     }
     return idle.map(({ retryAt }) => retryAt)
