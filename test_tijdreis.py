@@ -254,7 +254,13 @@ class Requests(unittest.TestCase):
                          Reply(200, WHITE, ETag='tag'))
         self.assertEqual(reply, ('tag', WHITE))
         self.assertLess(self.esri.pace.rate, 600)
+        self.assertEqual(self.esri.pace.speeds, [300, 600])
         self.assertGreaterEqual(self.clock.now, 1007)
+
+    def test_a_failed_tile_does_not_lower_the_maximum(self):
+        self.ask(Reply(500), Reply(200, WHITE, ETag='tag'))
+        self.assertEqual(self.esri.pace.rate, 500.005)
+        self.assertEqual(self.esri.pace.speeds, [300, 600, 1000])
 
     def test_a_throttle_lowers_the_maximum(self):
         pace, clock = t.Pace(), Clock()

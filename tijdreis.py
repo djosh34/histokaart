@@ -86,15 +86,16 @@ class Pace:
                     self.requests += 1
                     return
 
-    def slower(self, pause):
+    def slower(self, pause, throttled=True):
         with self.lock:
             now = time.monotonic()
             self.resume = max(self.resume, now + pause)
             if now - self.slowed > 30:   # one halving per burst of refusals
                 self.rate, self.slowed = max(self.rate / 2, 2), now
-                if len(self.speeds) > 1:
+                if throttled and len(self.speeds) > 1:
                     self.speeds.pop()   # back to the last speed that worked
-                print(f'Esri throttles: {self.rate:.0f} requests/s after {pause} s', flush=True)
+                print(f"Esri {'throttles' if throttled else 'fails'}: "
+                      f'{self.rate:.0f} requests/s after {pause} s', flush=True)
 
 
 class Esri:
@@ -129,7 +130,9 @@ class Esri:
             if response.status == 200 and data[:2] in (b'\xff\xd8', b'\x89P'):
                 return response.getheader('ETag') or name, data
             wait = response.getheader('Retry-After') or ''
-            self.pace.slower(int(wait) if wait.isdigit() else min(5 * 2 ** attempt, 300))
+            # One failed tile also slows down, but only a real throttle lowers the maximum.
+            self.pace.slower(int(wait) if wait.isdigit() else min(5 * 2 ** attempt, 300),
+                             throttled=response.status in (429, 503))
         raise Retry(f'Esri does not answer for {name}/{z}/{row}/{col}')
 
 
@@ -320,13 +323,13 @@ class Copy:
         info = 0, None
         if images:
             data = pack(codes, images)
-            with self.lock:
-                require(self.stored + len(data) <= STORAGE, 'The next pack would exceed €6 per month')
-                self.stored += len(data)
             name, info = pack_name(z, row, col), facts(data)
             # A pack from just before a stop can be there without a record. Phones may have read it.
             require(self.found.get(name, info) == info, f'{name} already exists with other content')
             if name not in self.found:
+                with self.lock:
+                    require(self.stored + len(data) <= STORAGE, 'The next pack would exceed €6 per month')
+                    self.stored += len(data)
                 self.bucket.put(name, data)
         self.progress.add(z, row, col, codes, len(images), info)
 
