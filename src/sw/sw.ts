@@ -12,7 +12,9 @@ const APP = APPS + __VERSION__
 /** Images live in two caches. When the newer one is full, the older one goes. That drops what was not seen lately. */
 const IMAGES = 'histokaart-images-'
 const IMAGES_PER_CACHE = 3000
-const LOOKUPS = 'histokaart-lookups'
+/** Raise the number when stored lookups are out of date, for example after a correction of the sheet index. */
+const ALL_LOOKUPS = 'histokaart-lookups-'
+const LOOKUPS = `${ALL_LOOKUPS}1`
 
 self.addEventListener('install', event => {
   // `reload` skips the HTTP cache, so a version is never a mix of old and new files.
@@ -28,7 +30,10 @@ self.addEventListener('activate', event => {
 })
 
 async function removeOldVersions() {
-  for (const name of await caches.keys()) if (name.startsWith(APPS) && name !== APP) await caches.delete(name)
+  for (const name of await caches.keys()) {
+    const ours = name.startsWith(APPS) || name.startsWith(ALL_LOOKUPS)
+    if (ours && name !== APP && name !== LOOKUPS) await caches.delete(name)
+  }
 }
 
 self.addEventListener('message', event => {

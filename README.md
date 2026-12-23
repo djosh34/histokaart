@@ -25,7 +25,7 @@ private B2 bucket:             one pack per 8 x 8 tiles, all years
 
 The host answers two kinds of map requests. `k/{level}/{row}/{column}` says which images a block of 8 by 8 tiles has in all years. `i/{level}/{row}/{column}/{number}` is one of those images. An image never changes under its address, so the phone fetches it once.
 
-Nothing in the app runs on a third-party package.
+Nothing in the app runs on a third-party package. The icons in `public/` are drawn from `icon.svg`.
 
 ## Work on it
 

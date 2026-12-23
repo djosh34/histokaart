@@ -1,5 +1,5 @@
 /** Reads the map archive in the private B2 bucket. Issue #47 describes the packs. */
-import { BLOCK, columnAt, rowAt, type Sheet } from '../src/catalog.ts'
+import { BLOCK, columnAt, FIRST_YEAR, LAST_YEAR, rowAt, type Sheet } from '../src/catalog.ts'
 import type { Block } from '../src/tiles.ts'
 import type { Archive } from './host.ts'
 
@@ -10,7 +10,7 @@ type Index = { sheets?: Sheet[]; complete: number[] }
 
 const LOGIN = 'https://api.backblazeb2.com/b2api/v3/b2_authorize_account'
 const ROOT = 'tiles/v1/'
-const TILES = 64
+const TILES = BLOCK * BLOCK
 /** Covers the tables of nearly every pack in one request. */
 const HEAD = 65_536
 /** Codes below this one all say that the source has no map here. */
@@ -22,7 +22,7 @@ const REFRESH = 5 * 60_000
 
 /** The first year of each service in the archive. Four services cover several years. */
 const SERVICE_YEARS = [1815, 1816, 1820, 1821, 1822, 1823, 1830, 1836]
-for (let year = 1850; year <= 2026; year++) SERVICE_YEARS.push(year)
+for (let year = 1850; year <= LAST_YEAR; year++) SERVICE_YEARS.push(year)
 
 export class B2Archive implements Archive {
   private key: Key
@@ -43,7 +43,7 @@ export class B2Archive implements Archive {
       this.readIndex(),
     ])
     const nothing = complete.includes(level)
-      ? Array.from({ length: TILES }, () => [[1815, -1] as [number, number]])
+      ? Array.from({ length: TILES }, () => [[FIRST_YEAR, -1] as [number, number]])
       : null
     return {
       tiles: pack ? runs(pack) : nothing,
