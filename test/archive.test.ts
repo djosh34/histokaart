@@ -76,9 +76,10 @@ test('refuses a file that is not such a pack', () => {
 
 const SERVICE_BYTES = 185 * 2
 
-test('a deploy takes a key that can only read, and refuses one that can write', async () => {
+test('a deploy takes a key that can only read, and refuses one that can write or delete', async t => {
   const fake = new FakeBucket()
   await new Promise<void>(done => fake.server.listen(0, '127.0.0.1', done))
+  t.after(() => fake.server.close())
   fake.access.endpoint = `http://127.0.0.1:${(fake.server.address() as AddressInfo).port}`
   const folder = mkdtempSync(join(tmpdir(), 'histokaart-'))
   const file = join(folder, 'access.json')
@@ -89,12 +90,13 @@ test('a deploy takes a key that can only read, and refuses one that can write', 
       run.stdin.end(JSON.stringify(key))
     })
   assert.equal(await check({ ...fake.access, applicationKey: 'another key' }), 1)
-  fake.mayWrite = true
-  assert.equal(await check(fake.access), 1)
+  for (const method of ['POST', 'DELETE']) {
+    fake.allowed = [method]
+    assert.equal(await check(fake.access), 1, method)
+  }
   assert.throws(() => readFileSync(file), 'nothing to build with after a refusal')
-  fake.mayWrite = false
+  fake.allowed = []
   assert.equal(await check(fake.access), 0)
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), fake.access)
   rmSync(folder, { recursive: true })
-  fake.server.close()
 })

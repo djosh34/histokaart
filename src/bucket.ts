@@ -1,6 +1,6 @@
 /** Reads objects from the private bucket. The page signs its own requests, so no server is involved. */
 
-/** The deploy puts this in the page. The key can only read, and only this bucket. */
+/** The deploy puts this in the page. The key can read objects, and cannot write or delete them. */
 export type Access = {
   endpoint: string
   region: string
@@ -36,7 +36,7 @@ export class Bucket {
   }
 
   /** An address that carries its own permission: AWS signature version 4 in the query, as every S3 service wants. */
-  async sign(name: string, now: Date, method = 'GET', more = {}): Promise<string> {
+  async sign(name: string, now: Date, method = 'GET', parameters = {}): Promise<string> {
     const { endpoint, region, bucket, keyID } = this.access
     const time = now.toISOString().replace(/[-:]|\.\d+/g, '')
     const scope = `${time.slice(0, 8)}/${region}/s3/aws4_request`
@@ -47,7 +47,7 @@ export class Bucket {
       'X-Amz-Date': time,
       'X-Amz-Expires': String(VALID),
       'X-Amz-SignedHeaders': 'host',
-      ...more,
+      ...parameters,
     })
     const host = new URL(endpoint).host
     const request = [method, path, query, `host:${host}`, '', 'host', 'UNSIGNED-PAYLOAD'].join('\n')

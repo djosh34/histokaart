@@ -746,6 +746,7 @@ test.describe('updates', () => {
   test('keeps the maps on the phone when they move to another bucket', async ({ app, site, context }) => {
     await expect.poll(() => app.page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
     await app.idle(site.bucket)
+    site.bucket.log = []
     Object.assign(site.bucket.access, { bucket: 'maps-elsewhere', keyID: 'SCWfake', applicationKey: 'new' })
     site.install()
     site.change('sw.js', code => code.replace(/[0-9a-f]{12}/, '$&2'))
@@ -757,7 +758,6 @@ test.describe('updates', () => {
     await app.idle(site.bucket)
     await app.page.close()
 
-    site.bucket.log = []
     const later = new App(await context.newPage())
     await later.page.goto(site.url)
     await later.shows(1900, 9)

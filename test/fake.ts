@@ -82,8 +82,8 @@ export class FakeBucket {
   onPack: (level: number, pack: Buffer, name: string) => Buffer | undefined = (_level, pack) => pack
   /** The levels that the archive says are completely copied. */
   complete: number[] = []
-  /** Whether the key may also change the bucket. */
-  mayWrite = false
+  /** What the key may do besides reading: `POST` finishes an upload, `DELETE` deletes. */
+  allowed: string[] = []
   /** Sends something else than an image. */
   damaged = false
   /** Lets a test change what arrives. */
@@ -123,7 +123,9 @@ export class FakeBucket {
     const url = new URL(request.url!, `http://${request.headers.host}`)
     if (!isSigned(url, this.access, request.method)) return response.writeHead(403).end()
     if (request.method !== 'GET') {
-      const [status, code] = this.mayWrite ? [404, 'NoSuchUpload'] : [403, 'AccessDenied']
+      const [status, code] = this.allowed.includes(request.method!)
+        ? [404, 'NoSuchUpload']
+        : [403, 'AccessDenied']
       return response.writeHead(status).end(`<Error><Code>${code}</Code></Error>`)
     }
     const name = url.pathname.replace(/^\/[\w-]+\/tiles\/v1\//, '')
