@@ -4,40 +4,46 @@
 const ALL = 'histokaart-maps-'
 const NAME = `${ALL}1-`
 /** There are two caches. When the newer one is full, the older one goes. That drops what was not seen lately. */
-const PER_CACHE = 3000
+const PER_CACHE = 10_000
 
 type Shelves = { number: number; size: number; newer: Cache; older: Cache }
 let shelves: Promise<Shelves | undefined> | undefined
 
-/**
- * What `use` makes of a file from the phone, or from `read` when it is not there yet. A file is only stored after
- * `use` accepted it, and a stored file that turns out to be damaged is fetched again.
- */
-export async function kept<T>(
-  name: string,
-  read: () => Promise<ArrayBuffer | undefined>,
-  use: (file: ArrayBuffer) => T | Promise<T>,
-): Promise<T | undefined> {
+/** Files that are being written. */
+const writing = new Map<string, ArrayBuffer>()
+
+/** A file that was stored before. */
+export async function stored(name: string): Promise<ArrayBuffer | undefined> {
+  if (writing.has(name)) return writing.get(name)
+  const now = await opened()
+  const newer = await now?.newer.match(address(name))
+  if (newer) return newer.arrayBuffer()
+  const older = await now?.older.match(address(name))
+  if (!older) return
+  const file = await older.arrayBuffer()
+  store(name, file)
+  return file
+}
+
+export async function isStored(name: string): Promise<boolean> {
+  if (writing.has(name)) return true
+  const now = await opened()
+  return Boolean((await now?.newer.match(address(name))) ?? (await now?.older.match(address(name))))
+}
+
+/** Storing may fail when the phone is full. The map works without it. */
+export function store(name: string, file: ArrayBuffer) {
+  writing.set(name, file)
+  opened()
+    .then(now => now && put(now, address(name), file))
+    .catch(() => {})
+    .finally(() => writing.delete(name))
+}
+
+const address = (name: string) => `maps/${name}`
+const opened = () => {
   shelves ??= open().catch(() => undefined)
-  const now = await shelves
-  const address = `maps/${name}`
-  const newer = await now?.newer.match(address)
-  const stored = newer ?? (await now?.older.match(address))
-  let file = await stored?.arrayBuffer()
-  let value: T | undefined
-  try {
-    if (file) value = await use(file)
-  } catch {
-    file = undefined
-  }
-  if (!file) {
-    file = await read()
-    if (!file) return
-    value = await use(file)
-  } else if (newer) return value
-  // Storing may fail when the phone is full. The map works without it.
-  if (now) store(now, address, file).catch(() => {})
-  return value
+  return shelves
 }
 
 async function open(): Promise<Shelves> {
@@ -54,7 +60,7 @@ async function open(): Promise<Shelves> {
   return now
 }
 
-async function store(now: Shelves, address: string, file: ArrayBuffer) {
+async function put(now: Shelves, address: string, file: ArrayBuffer) {
   if (now.size >= PER_CACHE) {
     now.size = 0
     now.number++
