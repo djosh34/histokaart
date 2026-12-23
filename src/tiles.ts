@@ -26,6 +26,8 @@ const PARALLEL_LATER = 3
 const STALE = 1000
 /** Preloading starts when nothing new was asked for during this time. */
 const CALM = 250
+/** After a preload failed, the next one waits this long. */
+const REST = 10_000
 /** Images this close together come with one request. Most of a request is waiting, the size hardly matters. */
 const NEAR = 100_000
 /** Smaller requests show something sooner on a slow connection. */
@@ -162,7 +164,7 @@ export class Tiles {
   }
 
   private preload(due: number[]) {
-    due.push(...this.loadPacks(this.later, PARALLEL_LATER))
+    due.push(...this.loadPacks(this.later, PARALLEL_LATER, true))
     const pictures = this.picturesOf(this.later).filter(({ on }) => on !== 'phone')
     this.look(pictures, ({ key }) => isStored(key))
     due.push(...this.fetch(pictures, PARALLEL_LATER, false))
@@ -190,10 +192,10 @@ export class Tiles {
     return [...found]
   }
 
-  private loadPacks(places: Place[], limit: number): number[] {
+  private loadPacks(places: Place[], limit: number, isLater = false): number[] {
     const names = new Set(places.map(nameOf))
     return Array.from(names, name =>
-      this.load(this.packs, name, limit, signal => this.archive.pack(name, signal)),
+      this.load(this.packs, name, limit, signal => this.archive.pack(name, signal), isLater),
     )
   }
 
@@ -203,14 +205,16 @@ export class Tiles {
     name: string,
     limit: number,
     read: (signal: AbortSignal) => Promise<T>,
+    isLater = false,
   ): number {
     const entry: Entry<T> = entries.get(name) ?? task()
     if (entry.value !== undefined || entry.busy || this.running.size >= limit) return Number.POSITIVE_INFINITY
     if (entry.retryAt > Date.now()) return entry.retryAt
     entries.set(name, entry)
-    this.run([entry], async signal => {
+    const work = async (signal: AbortSignal) => {
       entry.value = await read(signal)
-    })
+    }
+    this.run([entry], work, isLater)
     return Number.POSITIVE_INFINITY
   }
 
@@ -235,7 +239,7 @@ export class Tiles {
       if (this.running.size >= limit) break
       const { name, pack, number: first } = range[0]!
       const last = range.at(-1)!.number
-      this.run(range, async signal => {
+      const work = async (signal: AbortSignal) => {
         const files = await this.archive.fetch(name, pack, first, last, signal)
         // What lies in between came along. It belongs to a place or a year nearby.
         for (const number of files.keys()) {
@@ -249,7 +253,8 @@ export class Tiles {
             if (show) this.keep(picture, await decode(file))
           }),
         )
-      })
+      }
+      this.run(range, work, !show)
     }
     return idle.map(({ retryAt }) => retryAt)
   }
@@ -264,7 +269,7 @@ export class Tiles {
     this.changed()
   }
 
-  private run(tasks: Task[], work: (signal: AbortSignal) => Promise<void>) {
+  private run(tasks: Task[], work: (signal: AbortSignal) => Promise<void>, isLater: boolean) {
     const run = { tasks, since: Date.now(), abort: new AbortController() }
     this.running.add(run)
     for (const task of tasks) task.busy = true
@@ -276,6 +281,11 @@ export class Tiles {
         () => {
           // Making room for another request is not a failure.
           if (run.abort.signal.aborted) return
+          // The screen may want the same images. It should not wait because preloading failed.
+          if (isLater) {
+            this.calmAt = Date.now() + REST
+            return
+          }
           for (const task of tasks) {
             task.failures++
             task.retryAt = Date.now() + Math.min(30_000, 1000 * 2 ** task.failures)
@@ -302,8 +312,11 @@ function rangesOf(pictures: Picture[]): Picture[][] {
     const range = ranges.at(-1)
     const { name, number, pack } = picture
     const [first, last] = [range?.[0], range?.at(-1)]
+    // An image that failed comes alone the next time. On a slow connection a large request can take too long.
     const isNear =
       first?.name === name &&
+      !first.failures &&
+      !picture.failures &&
       pack.offsets[number]! - pack.offsets[last!.number + 1]! <= NEAR &&
       pack.offsets[number + 1]! - pack.offsets[first.number]! <= LARGEST
     if (isNear) range!.push(picture)

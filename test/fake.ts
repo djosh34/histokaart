@@ -104,8 +104,8 @@ export class FakeBucket {
 
   server = createServer((request, response) => {
     this.answer(request, response).catch(error => {
-      response.writeHead(500).end()
-      console.error(error)
+      response.writeHead(500, { 'access-control-allow-origin': '*' }).end()
+      if (!String(error).includes('by the test')) console.error(error)
     })
   })
 

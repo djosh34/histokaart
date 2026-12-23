@@ -271,6 +271,22 @@ test.describe('images', () => {
     await expect.poll(() => app.colourAt(195, 422), { timeout: 4000 }).toEqual(colourOf(1940, 9))
   })
 
+  test('after preloading failed, the screen can still ask for the same images at once', async ({
+    page,
+    site,
+  }) => {
+    site.bucket.onImage = ({ edition }) => {
+      if (edition === 1902) throw new Error('refused by the test')
+    }
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 9)
+    await app.idle(site.bucket)
+    site.bucket.onImage = () => {}
+    await app.chooseYear(1902)
+    await expect.poll(() => app.colourAt(195, 422), { timeout: 1500 }).toEqual(colourOf(1902, 9))
+  })
+
   test('a storage that hangs does not keep the map away', async ({ page, site }) => {
     await page.addInitScript(() => {
       Cache.prototype.match = () => new Promise(() => {})
