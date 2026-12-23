@@ -182,7 +182,10 @@ test.describe('fingers', () => {
   test('a flick glides on and a touch stops it', async ({ app }) => {
     const before = await app.saved()
     await app.flick([200, 300], [275, 300])
-    await app.page.waitForTimeout(150)
+    // Frames, not milliseconds: a busy machine draws few of them.
+    await app.page.evaluate(async () => {
+      for (let i = 0; i < 9; i++) await new Promise(requestAnimationFrame)
+    })
     await app.finger(1, 'down', 200, 300)
     const stopped = await app.saved()
     expect(stopped.x).toBeLessThan(before.x - 85 * SCALE)
