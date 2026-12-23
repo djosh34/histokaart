@@ -61,7 +61,7 @@ class Copy(unittest.TestCase):
         self.path = Path(temp.name) / 'progress.db'
         ring = [[x, y] for x, y in [(0, 400000), (0, 500000), (100000, 500000), (100000, 400000), (0, 400000)]]
         index = [dict(series='Test', sheet='1', zoom=[0, 1], rings=[ring], **{'from': 1815, 'through': 1816})]
-        for name, value in dict(SERVICES=['1815', '1816', '1817', '1818'], LEVELS=range(3), RATE=10**6,
+        for name, value in dict(SERVICES=['1815', '1816', '1817', '1818'], LEVELS=range(3), SPEEDS=(10**6,),
                                 BLANK=BLANK, sheets=lambda: index).items():
             change = patch.object(t, name, value)
             change.start()
@@ -253,8 +253,19 @@ class Requests(unittest.TestCase):
         reply = self.ask(Reply(429, RetryAfter='7'), OSError(), Reply(200, b'{"error":1}'),
                          Reply(200, WHITE, ETag='tag'))
         self.assertEqual(reply, ('tag', WHITE))
-        self.assertLess(self.esri.pace.rate, t.RATE * 0.6)
+        self.assertLess(self.esri.pace.rate, 600)
         self.assertGreaterEqual(self.clock.now, 1007)
+
+    def test_a_throttle_lowers_the_maximum(self):
+        pace, clock = t.Pace(), Clock()
+        with patch.object(t, 'time', clock):
+            for maximum in 600, 300, 300:
+                clock.sleep(60)
+                pace.slower(1)
+                pace.slower(1)   # the same burst counts once
+                for _ in range(200000):
+                    pace.wait()
+                self.assertEqual(pace.rate, maximum)
 
     def test_pause_holds_requests_that_already_wait(self):
         pace, clock = t.Pace(), Clock()

@@ -4,7 +4,7 @@
 
 `tijdreis.py` copies every [Topotijdreis](https://www.topotijdreis.nl/) tile for 1815 through 2026, levels 0 through 11, into a private Scaleway bucket in Amsterdam, `nl-ams`. Credit: Kadaster, Esri Nederland. The images stay private and unchanged.
 
-Esri has 185 services for the 212 years. The copier asks for at most 1000 tiles per second and halves that when Esri throttles. It exits for good when Esri refuses access. Nothing but lookup tables is written to this device. Several packs download and upload at the same time.
+Esri has 185 services for the 212 years. The copier asks for at most 1000 tiles per second and halves that when Esri throttles. After that it goes no faster than the last lower speed that worked, 600 and then 300. It exits for good when Esri refuses access. Nothing but lookup tables is written to this device. Several packs download and upload at the same time.
 
 Three rules keep the number of requests down:
 

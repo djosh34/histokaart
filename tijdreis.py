@@ -43,7 +43,7 @@ BLANK = {
 
 JSON = {'Content-Type': 'application/json'}
 
-RATE = 1000         # requests per second to Esri. The owner's maximum.
+SPEEDS = 300, 600, 1000   # requests per second to Esri. All three worked, 1000 is the owner's maximum.
 CONNECTIONS = 400   # enough for that rate at 0.4 s per request
 PACKS = 6           # packs downloading or uploading at the same time
 # 460 GB cost €4.97 for 31 days with VAT, at €0.000012 per GB per hour without, the price from 2027 on.
@@ -64,11 +64,12 @@ SERVICES = services()
 
 
 class Pace:
-    """One shared request rate. It halves when Esri asks us to slow down and recovers slowly."""
+    """One shared request rate. When Esri asks us to slow down it halves, then recovers to a lower speed."""
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.rate = RATE
+        self.speeds = list(SPEEDS)
+        self.rate = self.speeds[-1]
         self.next = self.slowed = self.resume = 0
         self.requests = 0
 
@@ -81,7 +82,7 @@ class Pace:
             time.sleep(turn - now)
             with self.lock:
                 if time.monotonic() >= self.resume:   # else Esri asked for a pause meanwhile
-                    self.rate = min(RATE, self.rate + 0.005)
+                    self.rate = min(self.speeds[-1], self.rate + 0.005)
                     self.requests += 1
                     return
 
@@ -91,6 +92,8 @@ class Pace:
             self.resume = max(self.resume, now + pause)
             if now - self.slowed > 30:   # one halving per burst of refusals
                 self.rate, self.slowed = max(self.rate / 2, 2), now
+                if len(self.speeds) > 1:
+                    self.speeds.pop()   # back to the last speed that worked
                 print(f'Esri throttles: {self.rate:.0f} requests/s after {pause} s', flush=True)
 
 
