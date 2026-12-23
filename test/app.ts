@@ -1,51 +1,74 @@
-/** Starts a host with the made-up archive for each test and drives the app the way fingers do. */
-import { cpSync, mkdtempSync, rmSync } from 'node:fs'
-import type { Server } from 'node:http'
+/** Serves the built app and a stand-in bucket for each test, and drives the app the way fingers do. */
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import { test as base, expect, type Page } from '@playwright/test'
-import { createHost } from '../host/host.ts'
-import { type Colour, colourOf, FakeArchive } from './fake.ts'
+import { type Colour, colourOf, FakeBucket } from './fake.ts'
 
 export { expect }
 
-class Host {
-  archive = new FakeArchive()
-  folder = mkdtempSync(join(tmpdir(), 'histokaart-'))
-  port = 0
-  private server?: Server
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
 
-  constructor() {
-    cpSync('dist', this.folder, { recursive: true })
-  }
+/** Plain static files, like the real site, and the bucket at another address. */
+class Site {
+  bucket = new FakeBucket()
+  folder = mkdtempSync(join(tmpdir(), 'histokaart-'))
+  url = ''
+  private files = createServer((request, response) => {
+    const name = request.url === '/' ? 'index.html' : request.url!.slice(1)
+    try {
+      const file = readFileSync(join(this.folder, name))
+      response
+        .writeHead(200, { 'content-type': TYPES[extname(name)] ?? '', 'cache-control': 'no-store' })
+        .end(file)
+    } catch {
+      response.writeHead(404).end()
+    }
+  })
+
   async start() {
-    const server = createHost(this.archive, this.folder)
-    this.server = server
-    await new Promise<void>(done => server.listen(this.port, '127.0.0.1', done))
-    this.port = (server.address() as AddressInfo).port
+    this.url = await listen(this.files, this.url)
+    const { access, server } = this.bucket
+    access.endpoint = (await listen(server, access.endpoint)).slice(0, -1)
+  }
+  /** Copies the build and fills in the key, as a deploy does. */
+  install() {
+    cpSync('dist', this.folder, { recursive: true })
+    this.change('index.html', html => html.replace('>{}<', () => `>${JSON.stringify(this.bucket.access)}<`))
+  }
+  change(name: string, edit: (text: string) => string) {
+    const path = join(this.folder, name)
+    writeFileSync(path, edit(readFileSync(path, 'utf8')))
   }
   async stop() {
-    this.server?.closeAllConnections()
-    await new Promise(done => this.server?.close(done))
-  }
-  get url() {
-    return `http://127.0.0.1:${this.port}/`
+    for (const server of [this.files, this.bucket.server]) {
+      server.closeAllConnections()
+      await new Promise(done => server.close(done))
+    }
   }
 }
 
-export const test = base.extend<{ host: Host; app: App }>({
+/** Starts a server on the port it had before, or on any free one. */
+async function listen(server: Server, before: string): Promise<string> {
+  await new Promise<void>(done => server.listen(before ? Number(new URL(before).port) : 0, '127.0.0.1', done))
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+}
+
+export const test = base.extend<{ site: Site; app: App }>({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the names from this pattern.
-  host: async ({}, use) => {
-    const host = new Host()
-    await host.start()
-    await use(host)
-    await host.stop()
-    rmSync(host.folder, { recursive: true })
+  site: async ({}, use) => {
+    const site = new Site()
+    await site.start()
+    site.install()
+    await use(site)
+    await site.stop()
+    rmSync(site.folder, { recursive: true })
   },
-  app: async ({ page, host }, use) => {
+  app: async ({ page, site }, use) => {
     const app = new App(page)
-    await page.goto(host.url)
+    await page.goto(site.url)
     await app.shows(1900, 9)
     await use(app)
   },

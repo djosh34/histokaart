@@ -1,8 +1,6 @@
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { columnAt, metresPerPixel } from '../src/catalog.ts'
 import { App, expect, test } from './app.ts'
-import { colourOf, EDITIONS } from './fake.ts'
+import { colourOf, GAPS } from './fake.ts'
 
 /** Metres that one screen pixel covers at the zoom the app starts with. */
 const SCALE = metresPerPixel(9)
@@ -17,7 +15,7 @@ test.describe('opening', () => {
 
   test('a second visit shows the same map without fetching an image again', async ({
     app,
-    host,
+    site,
     context,
   }) => {
     await app.drag([200, 300], [120, 400])
@@ -26,23 +24,23 @@ test.describe('opening', () => {
     const before = await app.saved()
     await app.page.close()
 
-    host.archive.log = []
+    site.bucket.log = []
     const second = new App(await context.newPage())
-    await second.page.goto(host.url)
+    await second.page.goto(site.url)
     await second.shows(1905, 9)
     expect(await second.saved()).toEqual(before)
-    expect(host.archive.log).toEqual([])
+    expect(site.bucket.log).toEqual([])
   })
 
-  test('opens without the host after one visit', async ({ app, host, context }) => {
+  test('opens without the host after one visit', async ({ app, site, context }) => {
     await app.page.waitForTimeout(500)
     await app.page.close()
-    await host.stop()
+    await site.stop()
     const offline = new App(await context.newPage())
-    await offline.page.goto(host.url)
+    await offline.page.goto(site.url)
     await offline.shows(1900, 9)
     await expect(offline.page.locator('#note')).toHaveText('kaart uit 1894')
-    await host.start()
+    await site.start()
   })
 })
 
@@ -145,7 +143,7 @@ test.describe('fingers', () => {
     expect((await app.saved()).x).toBe(stopped.x)
   })
 
-  test('zooms far past the finest image without asking for more levels', async ({ app, host }) => {
+  test('zooms far past the finest image without asking for more levels', async ({ app, site }) => {
     for (let i = 0; i < 3; i++) {
       await app.finger(1, 'down', 195, 380)
       await app.finger(2, 'down', 195, 420)
@@ -156,16 +154,16 @@ test.describe('fingers', () => {
     }
     await app.shows(1900, 11)
     expect((await app.saved()).zoom).toBe(16)
-    expect(host.archive.images().filter(line => Number(line.split('/')[1]) > 11)).toEqual([])
+    expect(site.bucket.images().filter(line => Number(line.split('/')[0]) > 11)).toEqual([])
   })
 })
 
 test.describe('images', () => {
   test('a quick zoom out keeps the old picture, smaller, while the new level loads', async ({
     app,
-    host,
+    site,
   }) => {
-    host.archive.onImage = () => new Promise(() => {})
+    site.bucket.onImage = () => new Promise(() => {})
     for (let i = 0; i < 2; i++) {
       await app.finger(1, 'down', 195, 122)
       await app.finger(2, 'down', 195, 722)
@@ -178,37 +176,37 @@ test.describe('images', () => {
     await expect(app.page.locator('#note')).toContainText('laadt…')
   })
 
-  test('years that share an image cost no request', async ({ app, host }) => {
-    host.archive.log = []
+  test('years that share an image cost no request', async ({ app, site }) => {
+    site.bucket.log = []
     await app.chooseYear(1894)
     await app.page.waitForTimeout(400)
     await expect(app.page.locator('#note')).toHaveText('kaart uit 1894')
-    expect(host.archive.log).toEqual([])
+    expect(site.bucket.log).toEqual([])
   })
 
-  test('returning to a place again and again always shows the map', async ({ app, host }) => {
+  test('returning to a place again and again always shows the map', async ({ app, site }) => {
     const away = async (direction: number) => {
       for (let i = 0; i < 4; i++) await app.drag([195 - 150 * direction, 300], [195 + 150 * direction, 300])
       await app.shows(1900, 9)
     }
     await away(1)
     await away(-1)
-    host.archive.log = []
+    site.bucket.log = []
     for (let trip = 0; trip < 4; trip++) {
       await away(1)
       await away(-1)
     }
-    expect(host.archive.log).toEqual([])
+    expect(site.bucket.log).toEqual([])
   })
 
-  test('a gap in the source shows the grid, also when zoomed in deep', async ({ app, host }) => {
-    host.archive.onBlock = block => ({ ...block, tiles: block.tiles!.map(() => [[1815, -1]]) })
+  test('a gap in the source shows the grid, also when zoomed in deep', async ({ app, site }) => {
+    site.bucket.onPack = () => GAPS
     await app.page.evaluate(() =>
       localStorage.setItem('histokaart', '{"year":1900,"x":20000,"y":600000,"zoom":13.4}'),
     )
     // `pagehide` would save the current view over it, so open a fresh page.
     const page = await app.page.context().newPage()
-    await page.goto(host.url)
+    await page.goto(site.url)
     await expect(page.locator('#series')).toHaveText('Geen kaart op deze plek')
     const colours = await page.evaluate(() => {
       const canvas = document.querySelector('canvas')!
@@ -224,53 +222,53 @@ test.describe('images', () => {
     for (const lines of colours) expect(lines).toBeGreaterThan(8)
   })
 
-  test('a place that was not copied yet shows the finest coarser map there is', async ({ page, host }) => {
-    host.archive.onBlock = (block, level) => (level > 6 ? { ...block, tiles: null } : block)
-    await page.goto(host.url)
+  test('a place that was not copied yet shows the finest coarser map there is', async ({ page, site }) => {
+    site.bucket.onPack = (level, pack) => (level > 6 ? undefined : pack)
+    await page.goto(site.url)
     await new App(page).shows(1900, 6)
     await expect(page.locator('#series')).toHaveText('Topografische Kaart 200D')
     // The coarser levels are asked for together, so level 0 does not wait for the ones in between.
-    const levels = host.archive.log
-      .filter(line => line.startsWith('k/'))
-      .map(line => Number(line.split('/')[1]))
+    const levels = site.bucket.log
+      .filter(line => line.endsWith('tables'))
+      .map(line => Number(line.split('/')[0]))
     expect(new Set(levels.slice(0, 16))).toContain(0)
   })
 
   test('a place that is copied later appears when the app comes back to the front', async ({
     page,
-    host,
+    site,
   }) => {
-    host.archive.onBlock = (block, level) => (level > 8 ? { ...block, tiles: null } : block)
-    await page.goto(host.url)
+    site.bucket.onPack = (level, pack) => (level > 8 ? undefined : pack)
+    await page.goto(site.url)
     const app = new App(page)
     await app.shows(1900, 8)
-    host.archive.onBlock = block => block
+    site.bucket.onPack = (_level, pack) => pack
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await app.shows(1900, 9)
   })
 
   test('offline, a level that was never fetched shows the coarser map from the phone', async ({
     app,
-    host,
+    site,
     context,
   }) => {
     await app.page.waitForTimeout(500)
     await app.page.close()
-    await host.stop()
+    await site.stop()
     const offline = new App(await context.newPage())
     await offline.page.addInitScript(() => {
       localStorage.setItem('histokaart', '{"year":1900,"x":121700,"y":487400,"zoom":10}')
     })
-    await offline.page.goto(host.url)
+    await offline.page.goto(site.url)
     await offline.shows(1900, 9)
     await expect(offline.page.locator('#note')).toHaveText('kaart uit 1894, geen verbinding')
-    await host.start()
+    await site.start()
   })
 
-  test('one tile that never arrives does not hold back the year', async ({ app, host }) => {
+  test('one tile that never arrives does not hold back the year', async ({ app, site }) => {
     const stuck = Math.floor(columnAt(121_700, 9))
-    host.archive.onImage = (index, column) => {
-      if (EDITIONS[index % 10] === 1937 && column === stuck) return new Promise(() => {})
+    site.bucket.onImage = ({ edition, column }) => {
+      if (edition === 1937 && column === stuck) return new Promise(() => {})
     }
     await app.chooseYear(1940)
     await expect(app.page.locator('#note')).toHaveText('nog kaartlaag 1900, laadt…')
@@ -280,11 +278,11 @@ test.describe('images', () => {
 
   test('a slow year never swaps the map for an empty grid, however long the app was idle', async ({
     app,
-    host,
+    site,
   }) => {
     await app.page.waitForTimeout(3500)
-    host.archive.onImage = index => {
-      if (index % 20 > 9) return new Promise(done => setTimeout(done, 1500))
+    site.bucket.onImage = ({ number }) => {
+      if (number % 2) return new Promise(done => setTimeout(done, 1500))
     }
     await app.chooseYear(1903)
     for (let i = 0; i < 8; i++) {
@@ -296,13 +294,13 @@ test.describe('images', () => {
 
   test('without a connection the old map stays, is named as such, and the new one comes by itself', async ({
     app,
-    host,
+    site,
   }) => {
-    await host.stop()
+    await site.stop()
     await app.chooseYear(1940)
     await expect(app.page.locator('#note')).toHaveText('nog kaartlaag 1900, geen verbinding')
     await app.shows(1900, 9)
-    await host.start()
+    await site.start()
     await app.page.evaluate(() => dispatchEvent(new Event('online')))
     await app.shows(1940, 9)
     await expect(app.page.locator('#note')).toHaveText('')
@@ -310,7 +308,7 @@ test.describe('images', () => {
 })
 
 test.describe('updates', () => {
-  test('offers a new version when it is complete, and keeps the view', async ({ app, host }) => {
+  test('offers a new version when it is complete, and keeps the view', async ({ app, site }) => {
     const notice = app.page.locator('#update')
     await app.page.evaluate(() => navigator.serviceWorker.ready)
     await expect.poll(() => app.page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
@@ -319,18 +317,13 @@ test.describe('updates', () => {
     const before = await app.saved()
 
     const toFront = () => app.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    const worker = join(host.folder, 'sw.js')
-    const original = readFileSync(worker, 'utf8')
-    writeFileSync(worker, original.replace('icon-180.png', 'missing.png'))
+    site.change('sw.js', code => code.replace('icon-180.png', 'missing.png'))
     await toFront()
     await app.page.waitForTimeout(700)
     await expect(notice, 'an incomplete version is not offered').toBeHidden()
 
-    writeFileSync(worker, original.replace(/[0-9a-f]{12}/, '$&2'))
-    writeFileSync(
-      join(host.folder, 'index.html'),
-      readFileSync('dist/index.html', 'utf8').replace('<title>', '<title>2 '),
-    )
+    site.change('sw.js', code => code.replace('missing.png', 'icon-180.png').replace(/[0-9a-f]{12}/, '$&2'))
+    site.change('index.html', html => html.replace('<title>', '<title>2 '))
     await toFront()
     await expect(notice).toBeVisible()
     await app.page.locator('#update-later').click()

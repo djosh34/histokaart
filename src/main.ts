@@ -1,8 +1,11 @@
 /** Holds the one record of what the user is looking at and connects the parts. */
 import './style.css'
+import { Archive } from './archive.ts'
+import { Bucket } from './bucket.ts'
 import { dateOf, FIRST_YEAR, LAST_YEAR, seriesFor, seriesOf } from './catalog.ts'
 import { mountInput } from './input.ts'
 import { mountMap, type Shown } from './map.ts'
+import { Tiles } from './tiles.ts'
 import { mountTimeline } from './timeline.ts'
 import { watchForUpdates } from './update.ts'
 
@@ -64,8 +67,9 @@ function setText(id: string, text: string) {
   if (target.textContent !== text) target.textContent = text
 }
 
-const stored = watchForUpdates(element('update'), element('update-now'), element('update-later'), save)
-const map = mountMap(canvas, state, stored, describe)
+/** The build puts the address of the bucket and the read-only key in the page. */
+const archive = new Archive(new Bucket(JSON.parse(element('access').textContent)))
+const map = mountMap(canvas, state, changed => new Tiles(archive, changed), describe)
 
 let pausing = 0
 const timeline = mountTimeline(band, element('tape'), element('tab'), year => {
@@ -127,3 +131,4 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) save()
   else map.resume()
 })
+watchForUpdates(element('update'), element('update-now'), element('update-later'), save)

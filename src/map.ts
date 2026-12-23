@@ -1,6 +1,6 @@
 /** Draws the map for the current state on one canvas. Every frame follows from the state and the tiles in memory. */
 import { columnAt, levelFor, metresPerPixel, rowAt, type Sheet, sheetAt, TILE, type View } from './catalog.ts'
-import { type Found, type Place, Tiles } from './tiles.ts'
+import type { Found, Place, Tiles } from './tiles.ts'
 
 export type Shown = {
   /** The year on screen. It stays behind while the selected one loads. */
@@ -30,11 +30,11 @@ type Cells = { level: number; places: Place[]; around: Place[] }
 export function mountMap(
   canvas: HTMLCanvasElement,
   state: View & { year: number },
-  ready: Promise<void>,
+  makeTiles: (changed: () => void) => Tiles,
   onShown: (s: Shown) => void,
 ) {
   const context = canvas.getContext('2d', { alpha: false })!
-  const tiles = new Tiles(redraw)
+  const tiles = makeTiles(redraw)
   let width = 0
   let height = 0
   let density = 1
@@ -43,7 +43,6 @@ export function mountMap(
   let frame = 0
   let fetching = 0
   let fetchedYear = state.year
-  let started = false
   /** The tiles of the last picture without holes. */
   let complete: Place[] = []
 
@@ -105,7 +104,7 @@ export function mountMap(
   }
 
   /**
-   * Where the archive has no copy yet, or the host cannot be reached, a coarser map stands in. Ask for all of them at
+   * Where the archive has no copy yet, or the bucket cannot be reached, a coarser map stands in. Ask for all of them at
    * once: one level at a time would take a round trip each. They cover more ground, so there are few.
    */
   function withFallbacks(place: Place): Place[] {
@@ -127,7 +126,7 @@ export function mountMap(
     fetching = 0
     fetchedYear = state.year
     const { places, around } = cells(state.year)
-    if (started) tiles.want([...places, ...around].flatMap(withFallbacks))
+    tiles.want([...places, ...around].flatMap(withFallbacks), state.x, state.y)
   }
 
   /** While the map moves this runs a few times a second, and not at all during a fast flick. */
@@ -181,13 +180,7 @@ export function mountMap(
     const visible = [...ready, ...under, ...coarser].some(Boolean)
     const middle = places[0]!
     const level = isReady(middle) ? bestLevel(middle).level : (coarser[0] ?? next.level)
-    const place = {
-      year: state.year,
-      level,
-      row: Math.floor(rowAt(state.y, level)),
-      column: Math.floor(columnAt(state.x, level)),
-    }
-    const sheet = sheetAt(tiles.sheets(place), state.year, level, state.x, state.y)
+    const sheet = sheetAt(tiles.sheets(state.x, state.y), state.year, level, state.x, state.y)
     onShown({ year: shownYear, level, sheet, visible, state: arriving.state })
     // What arrived or failed can call for images or coarser levels that were unknown at the last request.
     if (['loading', 'failed'].includes(arriving.state) && fetchedYear === state.year) fetchSoon()
@@ -259,10 +252,7 @@ export function mountMap(
 
   new ResizeObserver(resize).observe(canvas)
   resize()
-  ready.then(() => {
-    started = true
-    commit()
-  })
+  commit()
   return { pan, zoom, commit, redraw, resume }
 }
 

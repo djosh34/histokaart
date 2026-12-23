@@ -13,6 +13,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "host", "test", "*.ts"],
+  "include": ["src", "deploy", "test", "*.ts"],
   "exclude": ["src/sw"]
 }

@@ -30,9 +30,16 @@ function serviceWorkerFiles(): Plugin {
   }
 }
 
+/** Puts the bucket and its read-only key in the page. Only a deploy has the file. Without it no maps load. */
+function access(): Plugin {
+  const file = process.env.HISTOKAART_ACCESS
+  const text = file ? JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))) : '{}'
+  return { name: 'access', transformIndexHtml: html => html.replace('>{}<', () => `>${text}<`) }
+}
+
 export default defineConfig({
   base: './',
-  plugins: [serviceWorkerFiles()],
+  plugins: [access(), serviceWorkerFiles()],
   build: {
     target: 'safari17',
     modulePreload: false,

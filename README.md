@@ -5,25 +5,26 @@ The Netherlands on historical maps, for every year from 1815 through 2026. It is
 ## How it works
 
 ```text
-phone:  canvas map + timeline  ->  service worker cache
-                                        |  what it does not have yet
-private host:                  lookups and images over HTTP
-                                        |  read-only key
+phone:  canvas map + timeline  ->  maps kept on the phone
+                                        |  what it does not have yet, with a read-only key
 private B2 bucket:             one pack per 8 x 8 tiles, all years
 ```
 
-| File                            | Job                                                                        |
-| ------------------------------- | -------------------------------------------------------------------------- |
-| `src/main.ts`                   | Holds the year and the view, saves them and connects the parts             |
-| `src/input.ts`                  | All fingers, on the map and on the timeline, and the glide after a release |
-| `src/map.ts`                    | Draws the map and the grid, and decides when a new year is ready to show   |
-| `src/tiles.ts`                  | Fetches lookups and images and keeps them in memory                        |
-| `src/timeline.ts`               | The year tape                                                              |
-| `src/catalog.ts`                | The tile grid, the map series and the sheets                               |
-| `src/update.ts`, `src/sw/sw.ts` | The offline copy of the app and the map images, and the update notice      |
-| `host/`                         | The private host. It never writes to B2 and keeps no images                |
+The app is a folder of static files. There is no server. The page reads the bucket itself and signs its own requests.
 
-The host answers two kinds of map requests. `k/{level}/{row}/{column}` says which images a block of 8 by 8 tiles has in all years. `i/{level}/{row}/{column}/{number}` is one of those images. An image never changes under its address, so the phone fetches it once.
+| File                                           | Job                                                                        |
+| ---------------------------------------------- | -------------------------------------------------------------------------- |
+| `src/main.ts`                                  | Holds the year and the view, saves them and connects the parts             |
+| `src/input.ts`                                 | All fingers, on the map and on the timeline, and the glide after a release |
+| `src/map.ts`                                   | Draws the map and the grid, and decides when a new year is ready to show   |
+| `src/timeline.ts`                              | The year tape                                                              |
+| `src/tiles.ts`                                 | Decides what to fetch and keeps it in memory                               |
+| `src/archive.ts`                               | Packs, images and sheets, from the phone or from the bucket                |
+| `src/pack.ts`, `src/bucket.ts`, `src/store.ts` | The format of a pack, signed requests, and what stays on the phone         |
+| `src/catalog.ts`                               | The tile grid, the map series and the sheets                               |
+| `src/update.ts`, `src/sw/sw.ts`                | The offline copy of the app and the update notice                          |
+
+A pack starts with tables that say which image each of its 64 tiles shows in every year. After that every image is one request for a range of bytes. Nothing changes under its name, so the phone fetches it once.
 
 Nothing in the app runs on a third-party package. The icons in `public/` are drawn from `icon.svg`.
 
@@ -39,17 +40,12 @@ npm run test:unit
 npm run test:webkit   # uses the build, needs `npx playwright install --with-deps webkit`
 ```
 
-The tests make their own coloured tiles. No map images belong in this repository.
+The tests run against a stand-in for the bucket with coloured tiles. No map images belong in this repository.
 
-## Install it on the private host
+## Install it
 
-The host needs a B2 key that can only read this bucket, stored once as the systemd credential `histokaart-read`. `deploy/install` builds the app, copies it to `/srv/histokaart` and restarts the service in `deploy/histokaart.service`. Caddy passes the public path on:
+`deploy/hostplan <hostplan folder>` builds the app and puts it at `/kaart/` on the private hostplan site. It needs a B2 key that can only read this bucket, stored once as the systemd credential `histokaart-read`, and a CORS rule on the bucket that lets HTTPS pages read it.
 
-```
-handle_path /histokaart/kaart/* {
-  encode gzip
-  reverse_proxy 127.0.0.1:8320
-}
-```
+The key is part of the page it serves. Anyone who can open the site can read the bucket, so install it only where that is fine. The key never belongs in this repository. A build without it works, but loads no maps.
 
 Bron: Kadaster.

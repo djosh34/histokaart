@@ -1,13 +1,7 @@
-/** Finds, fetches and keeps tile images. The map asks what is there and says what it wants. */
-import { BLOCK, type Sheet } from './catalog.ts'
-
-/**
- * A lookup as the host sends it. `tiles` holds the images of 8 by 8 tiles, row by row, each from a year on:
- * `[[1815, 0], [1836, -1]]` is image 0 through 1835 and no map in the source after that.
- * It is null while the archive has no copy of this block. `sheets` are the map sheets that touch the block. They are
- * missing while the archive has no sheet index.
- */
-export type Block = { tiles: [year: number, image: number][][] | null; sheets?: Sheet[] }
+/** Fetches tables and images and keeps them in memory. The map asks what is there and says what it wants. */
+import type { Archive } from './archive.ts'
+import { BLOCK, columnAt, rowAt, type Sheet } from './catalog.ts'
+import { imageIn, type Pack } from './pack.ts'
 
 /** `gap`: the source has no map here. `absent`: not in the archive yet. `failed`: could not be fetched, will retry. */
 type Missing = { state: 'loading' | 'failed' | 'gap' | 'absent' }
@@ -20,84 +14,97 @@ const PARALLEL = 12
 const TIMEOUT = 15_000
 /** Decoded images take 256 kB each. A phone screen needs about 40. */
 const KEEP_IMAGES = 300
-const KEEP_BLOCKS = 400
+/** Tables take about 40 kB each. */
+const KEEP_PACKS = 200
+/** The sheets are stored by squares of 8 by 8 tiles at this level. */
+const SHEET_LEVEL = 8
 
 export class Tiles {
-  private blocks = new Map<string, Entry<Block>>()
+  private archive: Archive
+  private packs = new Map<string, Entry<Pack | 'gap' | 'absent'>>()
   private images = new Map<string, Entry<ImageBitmap>>()
+  private squares = new Map<string, Entry<Sheet[]>>()
   private wanted: Place[] = []
+  private square = ''
   private active = 0
   private retry = 0
   private changed: () => void
 
-  constructor(changed: () => void) {
+  constructor(archive: Archive, changed: () => void) {
+    this.archive = archive
     this.changed = changed
   }
 
   /** Which image belongs to a place, or why there is none. Never starts a request. */
-  lookup({ year, level, row, column }: Place): Missing | { state: 'known'; id: string } {
-    const key = blockKey(level, row, column)
-    const entry = this.blocks.get(key)
+  lookup({ year, level, row, column }: Place): Missing | { state: 'known'; pack: Pack; number: number } {
+    const entry = this.packs.get(`${level}/${packAt(row, column)}`)
     if (!entry?.value) return { state: entry?.failures ? 'failed' : 'loading' }
-    const image = entry.value.tiles?.[(row % BLOCK) * BLOCK + (column % BLOCK)]?.findLast(
-      ([from]) => from <= year,
-    )?.[1]
-    if (image === undefined) return { state: 'absent' }
-    return image < 0 ? { state: 'gap' } : { state: 'known', id: `${key}/${image}` }
-  }
-
-  sheets({ level, row, column }: Place): Sheet[] {
-    return this.blocks.get(blockKey(level, row, column))?.value?.sheets ?? []
+    if (typeof entry.value === 'string') return { state: entry.value }
+    const number = imageIn(entry.value, row, column, year)
+    return number === undefined ? { state: 'gap' } : { state: 'known', pack: entry.value, number }
   }
 
   find(place: Place): Found {
     const known = this.lookup(place)
     if (known.state !== 'known') return known
-    const { id } = known
-    const entry = this.images.get(id)
+    const key = imageKey(place, known.number)
+    const entry = this.images.get(key)
     if (!entry?.value) return { state: entry?.failures ? 'failed' : 'loading' }
     // The oldest entries are dropped first, so move this one to the end.
-    this.images.delete(id)
-    this.images.set(id, entry)
+    this.images.delete(key)
+    this.images.set(key, entry)
     return { state: 'ready', image: entry.value }
   }
 
+  /** The sheets around a place, as far as they are known. */
+  sheets(x: number, y: number): Sheet[] {
+    return this.squares.get(squareAt(x, y))?.value ?? []
+  }
+
   /** Replaces the list of wanted tiles, most important first. Requests nobody wants any more are stopped. */
-  want(places: Place[]) {
+  want(places: Place[], x: number, y: number) {
     this.wanted = places
+    this.square = squareAt(x, y)
     const keep = new Set<string>()
     for (const place of places) {
-      keep.add(blockKey(place.level, place.row, place.column))
+      keep.add(`${place.level}/${packAt(place.row, place.column)}`)
       const known = this.lookup(place)
-      if (known.state === 'known') keep.add(known.id)
+      if (known.state === 'known') keep.add(imageKey(place, known.number))
     }
-    for (const cache of [this.blocks, this.images])
+    for (const cache of [this.packs, this.images])
       for (const [key, entry] of cache) if (entry.abort && !keep.has(key)) entry.abort.abort()
     this.pump()
   }
 
-  /** Try failures again now, and ask again for blocks that were not in the archive yet. */
+  /** Try failures again now, and look again for places that were not in the archive yet. */
   retryNow() {
-    for (const [key, entry] of this.blocks) if (entry.value?.tiles === null) this.blocks.delete(key)
-    for (const cache of [this.blocks, this.images]) for (const entry of cache.values()) entry.retryAt = 0
+    this.archive.forgetProgress()
+    for (const [key, entry] of this.packs) if (entry.value === 'absent') this.packs.delete(key)
+    for (const [key, entry] of this.squares) if (!entry.value?.length) this.squares.delete(key)
+    for (const cache of [this.packs, this.images, this.squares])
+      for (const entry of cache.values()) entry.retryAt = 0
     this.pump()
   }
 
   private pump() {
     clearTimeout(this.retry)
     let next = Number.POSITIVE_INFINITY
+    const { archive, square } = this
+    if (square) next = this.load(this.squares, square, signal => archive.sheets(square, signal))
     for (const place of this.wanted) {
       if (this.active >= PARALLEL) return
+      const { level } = place
+      const name = packAt(place.row, place.column)
       const known = this.lookup(place)
-      if (known.state === 'loading' || known.state === 'failed') {
-        const key = blockKey(place.level, place.row, place.column)
+      if (known.state === 'loading' || known.state === 'failed')
         next = Math.min(
           next,
-          this.load(this.blocks, key, `k/${key}`, response => response.json()),
+          this.load(this.packs, `${level}/${name}`, signal => archive.pack(level, name, signal)),
         )
-      } else if (known.state === 'known') {
-        const read = async (response: Response) => createImageBitmap(await response.blob())
-        next = Math.min(next, this.load(this.images, known.id, `i/${known.id}`, read))
+      else if (known.state === 'known') {
+        const { pack, number } = known
+        const read = (signal: AbortSignal) => archive.image(level, name, pack, number, signal)
+        next = Math.min(next, this.load(this.images, imageKey(place, number), read))
       }
     }
     if (next < Number.POSITIVE_INFINITY) this.retry = window.setTimeout(() => this.pump(), next - Date.now())
@@ -107,8 +114,7 @@ export class Tiles {
   private load<T>(
     cache: Map<string, Entry<T>>,
     key: string,
-    url: string,
-    read: (r: Response) => Promise<T>,
+    read: (signal: AbortSignal) => Promise<T>,
   ): number {
     const entry = cache.get(key) ?? { failures: 0, retryAt: 0 }
     if (entry.value || entry.abort) return Number.POSITIVE_INFINITY
@@ -122,11 +128,9 @@ export class Tiles {
       late = true
       abort.abort()
     }, TIMEOUT)
-    fetch(url, { signal: abort.signal })
-      .then(response => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`)
-        return read(response)
-      })
+    // Whatever the read is waiting for, stopping it ends it here.
+    const stopped = new Promise<never>((_, reject) => abort.signal.addEventListener('abort', reject))
+    Promise.race([read(abort.signal), stopped])
       .then(
         value => {
           entry.value = value
@@ -143,26 +147,25 @@ export class Tiles {
         clearTimeout(timer)
         entry.abort = undefined
         this.active--
-        this.trim()
+        trim(this.images, KEEP_IMAGES, image => image.close())
+        trim(this.packs, KEEP_PACKS)
         this.changed()
         this.pump()
       })
     return Number.POSITIVE_INFINITY
   }
+}
 
-  private trim() {
-    for (const [id, entry] of this.images) {
-      if (this.images.size <= KEEP_IMAGES) break
-      if (entry.abort) continue
-      entry.value?.close()
-      this.images.delete(id)
-    }
-    for (const [key, entry] of this.blocks) {
-      if (this.blocks.size <= KEEP_BLOCKS) break
-      if (!entry.abort) this.blocks.delete(key)
-    }
+function trim<T>(cache: Map<string, Entry<T>>, limit: number, drop?: (value: T) => void) {
+  for (const [key, entry] of cache) {
+    if (cache.size <= limit) return
+    if (entry.abort) continue
+    if (entry.value) drop?.(entry.value)
+    cache.delete(key)
   }
 }
 
-const blockKey = (level: number, row: number, column: number) =>
-  `${level}/${Math.floor(row / BLOCK)}/${Math.floor(column / BLOCK)}`
+const packAt = (row: number, column: number) => `${Math.floor(row / BLOCK)}-${Math.floor(column / BLOCK)}`
+const imageKey = ({ level, row, column }: Place, number: number) =>
+  `${level}/${packAt(row, column)}/${number}`
+const squareAt = (x: number, y: number) => packAt(rowAt(y, SHEET_LEVEL), columnAt(x, SHEET_LEVEL))
