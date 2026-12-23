@@ -155,6 +155,17 @@ export function sheetAt(
   )
 }
 
+/**
+ * The year to look up in the index for the map that a year shows. Esri does not always follow the index: from 1990 to
+ * 1992, for example, it still shows the maps of 1989. An image is no newer than the first year that shows it.
+ */
+export function indexYear(year: number, level: number, since: (year: number) => number): number {
+  // Where 2004 has an older image again, the map of 2003 is that same one in brighter colours.
+  const first = since(year === 2003 && since(2004) < 2003 ? 2004 : year)
+  // The finest maps of 1993 already have the sheets of 1994.
+  return first === 1993 && level > 8 ? 1994 : first
+}
+
 export function seriesOf({ series }: Sheet): string {
   return series.startsWith('TMK 1850') ? 'Topografische Militaire Kaart 1850' : series
 }

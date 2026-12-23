@@ -82,6 +82,8 @@ export class FakeBucket {
   onPack: (level: number, pack: Buffer, name: string) => Buffer | undefined = (_level, pack) => pack
   /** The levels that the archive says are completely copied. */
   complete: number[] = []
+  /** The sheets in the index. */
+  sheets = [SHEET]
   /** What the key may do besides reading: `POST` finishes an upload, `DELETE` deletes. */
   allowed: string[] = []
   /** Sends something else than an image. */
@@ -142,7 +144,7 @@ export class FakeBucket {
     if (Number.isNaN(level)) {
       this.log.push(name)
       return Buffer.from(
-        JSON.stringify(name === 'complete.json' ? { levels: this.complete } : { sheets: [SHEET] }),
+        JSON.stringify(name === 'complete.json' ? { levels: this.complete } : { sheets: this.sheets }),
       )
     }
     const pack = this.onPack(level, packFor(level), name)

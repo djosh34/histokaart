@@ -1,6 +1,6 @@
 import { columnAt, metresPerPixel, rowAt } from '../src/catalog.ts'
 import { App, expect, test } from './app.ts'
-import { colourOf, GAPS, stripes } from './fake.ts'
+import { colourOf, GAPS, SHEET, stripes } from './fake.ts'
 
 /** Metres that one screen pixel covers at the zoom the app starts with. */
 const SCALE = metresPerPixel(9)
@@ -21,6 +21,31 @@ test.describe('opening', () => {
     await expect(app.page.locator('#tab')).toHaveText('1900')
     await expect(app.page.locator('#series')).toHaveText('Bonnebladen')
     await expect(app.page.locator('#note')).toHaveText('kaart uit 1894')
+  })
+
+  test('dates the map by its image when the index is ahead or has a hole', async ({ page, site }) => {
+    // The images change in 1902, 1937 and 1961. The index has another edition in 1920, and no sheet from 1925 to 1929 and
+    // from 1951 to 1964.
+    const early = { ...SHEET, editions: [1894, 1902, 1920], through: 1924 }
+    const late = { ...early, editions: [1931], from: 1930, through: 1950 }
+    site.bucket.sheets = [early, late, { ...late, editions: [1958, 1975], from: 1965, through: 2000 }]
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 9)
+    const note = page.locator('#note')
+    for (const [year, date] of [
+      [1910, 1902],
+      [1922, 1902],
+      [1927, 1902],
+      [1934, 1902],
+      [1940, 1931],
+      [1970, 1958],
+      [1980, 1958],
+    ] as const) {
+      await app.chooseYear(year)
+      await expect(note, String(year)).toHaveText(`kaart uit ${date}`)
+      await expect(page.locator('#series')).toHaveText('Bonnebladen')
+    }
   })
 
   test('a second visit shows the same map without fetching an image again', async ({

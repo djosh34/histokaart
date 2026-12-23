@@ -2,6 +2,7 @@
 import {
   columnAt,
   FIRST_YEAR,
+  indexYear,
   LAST_YEAR,
   levelFor,
   MAX_LEVEL,
@@ -20,6 +21,8 @@ export type Shown = {
   /** Level and sheet of the selected year in the middle of the screen. The index does not know every sheet. */
   level: number
   sheet?: Sheet
+  /** The year in the index that tells which edition of that sheet it is. */
+  sheetYear: number
   /** Whether there is any map on screen. */
   visible: boolean
   /** How far the selected year is. */
@@ -207,10 +210,14 @@ export function mountMap(
     const middle = places[0]!
     const top = tiles.find(middle).state === 'ready' || isGap(middle) ? middle : under.findLast(isInMiddle)
     const year = top?.year ?? state.year
-    const level = bestLevel(top && year === state.year ? top : middle).level
+    const named = bestLevel(top && year === state.year ? top : middle)
     const visible = fresh.length > 0 || under.length > 0
-    const sheet = sheetAt(tiles.sheets(state.x, state.y), state.year, level, state.x, state.y)
-    onShown({ year, level, sheet, visible, state: arriving })
+    const { level } = named
+    const sheetIn = (when: number) => sheetAt(tiles.sheets(state.x, state.y), when, level, state.x, state.y)
+    const sheetYear = indexYear(state.year, level, when => tiles.firstYear({ ...named, year: when }))
+    // The index has holes, so it may know the sheet only from a later year on.
+    const sheet = sheetIn(sheetYear) ?? sheetIn(state.year)
+    onShown({ year, level, sheet, sheetYear, visible, state: arriving })
     // What arrived or failed can call for images or coarser levels that were unknown at the last request.
     if (['loading', 'failed'].includes(arriving) && fetchedYear === state.year) fetchSoon()
   }

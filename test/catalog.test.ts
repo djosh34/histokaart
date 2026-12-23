@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { columnAt, dateOf, levelFor, rowAt, type Sheet, seriesFor, sheetAt } from '../src/catalog.ts'
+import {
+  columnAt,
+  dateOf,
+  indexYear,
+  levelFor,
+  rowAt,
+  type Sheet,
+  seriesFor,
+  sheetAt,
+} from '../src/catalog.ts'
 
 const AMSTERDAM = [121_700, 487_400] as const
 const HAARLEM = [103_650, 488_350] as const
@@ -52,6 +61,22 @@ test('the label dates the sheet, not the selected year', () => {
     sheetAt([{ ...bonne, rings: [ring, hole] }], 1900, 11, ...AMSTERDAM),
     undefined,
     'a hole in the sheet',
+  )
+})
+
+test('a map is as old as the first year that shows it, with two exceptions', () => {
+  const since = (first: number) => () => first
+  assert.equal(indexYear(1992, 11, since(1986)), 1986)
+  assert.equal(indexYear(1995, 11, since(1993)), 1994, 'the finest maps of 1993 have the sheets of 1994')
+  assert.equal(
+    indexYear(2003, 8, year => (year === 2004 ? 1995 : year)),
+    1995,
+    '2003 in other colours',
+  )
+  assert.equal(
+    indexYear(2003, 8, year => year),
+    2003,
+    'a new map in 2003',
   )
 })
 
