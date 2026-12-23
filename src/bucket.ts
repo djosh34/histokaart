@@ -1,4 +1,4 @@
-/** Reads objects from the private B2 bucket. The page signs its own requests, so no server is involved. */
+/** Reads objects from the private bucket. The page signs its own requests, so no server is involved. */
 
 /** The deploy puts this in the page. The key can only read, and only this bucket. */
 export type Access = {
@@ -35,8 +35,8 @@ export class Bucket {
     return response.arrayBuffer()
   }
 
-  /** An address that carries its own permission: AWS signature version 4 in the query, as B2's S3 interface wants. */
-  async sign(name: string, now: Date): Promise<string> {
+  /** An address that carries its own permission: AWS signature version 4 in the query, as every S3 service wants. */
+  async sign(name: string, now: Date, method = 'GET', more = {}): Promise<string> {
     const { endpoint, region, bucket, keyID } = this.access
     const time = now.toISOString().replace(/[-:]|\.\d+/g, '')
     const scope = `${time.slice(0, 8)}/${region}/s3/aws4_request`
@@ -47,9 +47,10 @@ export class Bucket {
       'X-Amz-Date': time,
       'X-Amz-Expires': String(VALID),
       'X-Amz-SignedHeaders': 'host',
+      ...more,
     })
     const host = new URL(endpoint).host
-    const request = ['GET', path, query, `host:${host}`, '', 'host', 'UNSIGNED-PAYLOAD'].join('\n')
+    const request = [method, path, query, `host:${host}`, '', 'host', 'UNSIGNED-PAYLOAD'].join('\n')
     const digest = hex(await crypto.subtle.digest('SHA-256', bytes(request)))
     const signature = await hmac(
       await this.keyFor(time.slice(0, 8)),

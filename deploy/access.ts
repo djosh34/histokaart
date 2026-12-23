@@ -1,32 +1,31 @@
 /**
- * Turns the stored B2 key on standard input into the access file for a build: `node deploy/access.ts <file>`.
- * The key ends up in a web page, so this refuses any key that can do more than read one bucket.
+ * Turns the stored key on standard input into the access file for a build: `node deploy/access.ts <file>`.
+ * The key ends up in a web page, so this refuses any key that can do more than read.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
-import type { Access } from '../src/bucket.ts'
+import { type Access, Bucket } from '../src/bucket.ts'
 
-type Login = {
-  apiInfo: { storageApi: { s3ApiUrl: string; bucketName: string | null; capabilities: string[] } }
+const { endpoint, region, bucket, keyID, applicationKey }: Access = JSON.parse(readFileSync(0, 'utf8'))
+const access: Access = { endpoint, region, bucket, keyID, applicationKey }
+const NOTHING = 'tiles/v1/this-object-does-not-exist'
+
+async function ask(method: string, name: string, more = {}): Promise<string> {
+  const address = await new Bucket(access).sign(name, new Date(), method, more)
+  const response = await fetch(address, { method })
+  const [, code] = (await response.text()).match(/<Code>(\w+)<\/Code>/) ?? []
+  return `${response.status} ${code ?? ''}`.trim()
 }
 
-const { bucket, keyID, applicationKey } = JSON.parse(readFileSync(0, 'utf8'))
-const response = await fetch('https://api.backblazeb2.com/b2api/v3/b2_authorize_account', {
-  headers: { authorization: `Basic ${Buffer.from(`${keyID}:${applicationKey}`).toString('base64')}` },
-})
-if (!response.ok) stop(`B2 refused the key: HTTP ${response.status}`)
-const { s3ApiUrl, bucketName, capabilities } = ((await response.json()) as Login).apiInfo.storageApi
-if (bucketName !== bucket) stop('This key is not limited to the map bucket')
-if (!capabilities.includes('readFiles')) stop('This key cannot read files')
-if (capabilities.some(can => /^(write|delete|bypass)/.test(can)))
-  stop('This key can change the bucket. Use a read-only key')
+const read = await ask('GET', 'tiles/v1/complete.json')
+if (read !== '200') stop(`This key cannot read the maps: ${read}`)
+// Neither request can change anything. The first finishes an upload that was never started, which needs the right to
+// write. The second deletes an object that is not there. A key that may do this gets another answer than a refusal.
+const write = await ask('POST', NOTHING, { uploadId: 'none' })
+const remove = await ask('DELETE', NOTHING)
+for (const answer of [write, remove])
+  if (answer !== '403 AccessDenied')
+    stop(`This key may be able to change the bucket: ${answer}. Use a read-only key`)
 
-const access: Access = {
-  endpoint: s3ApiUrl,
-  region: new URL(s3ApiUrl).host.split('.')[1]!,
-  bucket,
-  keyID,
-  applicationKey,
-}
 writeFileSync(process.argv[2]!, JSON.stringify(access), { mode: 0o600 })
 
 function stop(message: string): never {

@@ -15,7 +15,7 @@ done
 
 work=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/histokaart.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-sudo systemd-creds decrypt --name=histokaart-read /etc/credstore.encrypted/histokaart-read - |
+sudo systemd-creds decrypt --name=histokaart-scaleway-read /etc/credstore.encrypted/histokaart-scaleway-read - |
   node deploy/access.ts "$work/access.json"
 npm ci --silent
 HISTOKAART_ACCESS="$work/access.json" npx vite build --outDir "$work/app" --logLevel warn

@@ -7,7 +7,7 @@ The Netherlands on historical maps, for every year from 1815 through 2026. It is
 ```text
 phone:  canvas map + timeline  ->  maps kept on the phone
                                         |  what it does not have yet, with a read-only key
-private B2 bucket:             one pack per 8 x 8 tiles, all years
+private bucket, Amsterdam:     one pack per 8 x 8 tiles, all years
 ```
 
 The app is a folder of static files. There is no server. The page reads the bucket itself and signs its own requests.
@@ -46,7 +46,9 @@ The tests run against a stand-in for the bucket with coloured tiles. No map imag
 
 ## Install it
 
-`deploy/hostplan <hostplan folder>` builds the app and puts it at `/kaart/` on the private hostplan site. It needs a B2 key that can only read this bucket, stored once as the systemd credential `histokaart-read`, and a CORS rule on the bucket that lets HTTPS pages read it.
+`deploy/hostplan <hostplan folder>` builds the app and puts it at `/kaart/` on the private hostplan site. The maps are in a private Scaleway Object Storage bucket in Amsterdam. Any S3 service works, because the app only asks for ranges of objects.
+
+The deploy needs a key that can only read, stored once as the systemd credential `histokaart-scaleway-read`: JSON with `endpoint`, `region`, `bucket`, `keyID` and `applicationKey`. It tries to finish an upload that does not exist and to delete an object that does not exist, and stops unless the bucket refuses both. The bucket needs a CORS rule that lets the site read it with the header `range`.
 
 The key is part of the page it serves. Anyone who can open the site can read the bucket, so install it only where that is fine. The key never belongs in this repository. A build without it works, but loads no maps.
 

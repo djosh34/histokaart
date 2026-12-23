@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { Bucket } from '../src/bucket.ts'
 import { imageIn, type Pack, readPack } from '../src/pack.ts'
-import { isSigned, makePack } from './fake.ts'
+import { FakeBucket, isSigned, makePack } from './fake.ts'
 
 const ACCESS = {
-  endpoint: 'https://s3.eu-central-003.backblazeb2.com',
-  region: 'eu-central-003',
+  endpoint: 'https://s3.nl-ams.scw.cloud',
+  region: 'nl-ams',
   bucket: 'maps',
   keyID: '003id',
   applicationKey: 'K003secret',
@@ -70,3 +75,26 @@ test('refuses a file that is not such a pack', () => {
 })
 
 const SERVICE_BYTES = 185 * 2
+
+test('a deploy takes a key that can only read, and refuses one that can write', async () => {
+  const fake = new FakeBucket()
+  await new Promise<void>(done => fake.server.listen(0, '127.0.0.1', done))
+  fake.access.endpoint = `http://127.0.0.1:${(fake.server.address() as AddressInfo).port}`
+  const folder = mkdtempSync(join(tmpdir(), 'histokaart-'))
+  const file = join(folder, 'access.json')
+  const check = (key: object) =>
+    new Promise<number | null>(done => {
+      const run = spawn(process.execPath, ['deploy/access.ts', file], { stdio: ['pipe', 'ignore', 'ignore'] })
+      run.on('exit', done)
+      run.stdin.end(JSON.stringify(key))
+    })
+  assert.equal(await check({ ...fake.access, applicationKey: 'another key' }), 1)
+  fake.mayWrite = true
+  assert.equal(await check(fake.access), 1)
+  assert.throws(() => readFileSync(file), 'nothing to build with after a refusal')
+  fake.mayWrite = false
+  assert.equal(await check(fake.access), 0)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), fake.access)
+  rmSync(folder, { recursive: true })
+  fake.server.close()
+})
