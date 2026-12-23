@@ -4,7 +4,7 @@
 
 `tijdreis.py` copies every [Topotijdreis](https://www.topotijdreis.nl/) tile for 1815 through 2026, levels 0 through 11, into a private Backblaze B2 bucket. Credit: Kadaster, Esri Nederland. The images stay private and unchanged.
 
-Esri has 185 services for the 212 years. The copier asks for at most 300 tiles per second and halves that when Esri throttles. It exits for good when Esri refuses access. Nothing but lookup tables is written to this device. Several packs download and upload at the same time.
+Esri has 185 services for the 212 years. The copier asks for at most 600 tiles per second and halves that when Esri throttles. It exits for good when Esri refuses access. Nothing but lookup tables is written to this device. Several packs download and upload at the same time.
 
 Three rules keep the number of requests down:
 
