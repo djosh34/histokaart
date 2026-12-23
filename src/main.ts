@@ -53,9 +53,9 @@ const NOTHING: Record<Shown['state'], string> = {
 }
 
 /** Names the map of the selected year at once. One short line says whether it is there, so the label stays put. */
-function describe({ year, level, sheet, visible, state: progress }: Shown) {
+function describe({ year, level, sheet, sheetYear, visible, state: progress }: Shown) {
   setText('series', visible ? (sheet ? seriesOf(sheet) : seriesFor(state.year, level)) : NOTHING[progress])
-  const date = sheet ? dateOf(sheet, state.year) : ''
+  const date = sheet ? dateOf(sheet, sheetYear) : ''
   const old = year === state.year ? '' : `, nog ${year}`
   let note = date
   if (progress === 'loading') note = `${date || state.year} laadt${old || '…'}`

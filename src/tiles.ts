@@ -1,7 +1,7 @@
 /** Fetches tables and images, and keeps in memory what the screen needs. The map says what it wants, now and later. */
 import { type Archive, decode, TIMEOUT } from './archive.ts'
 import { BLOCK, columnAt, rowAt, type Sheet } from './catalog.ts'
-import { imageIn, type Pack } from './pack.ts'
+import { firstYearOf, imageIn, type Pack } from './pack.ts'
 import { isStored } from './store.ts'
 
 /** `gap`: the source has no map here. `absent`: not in the archive yet. `failed`: could not be fetched, will retry. */
@@ -87,6 +87,13 @@ export class Tiles {
     this.images.delete(key)
     this.images.set(key, image)
     return { state: 'ready', image }
+  }
+
+  /** The first year that shows the same image at a place, as far as that is known. */
+  firstYear({ year, level, row, column }: Place): number {
+    const pack = this.packs.get(nameOf({ year, level, row, column }))?.value
+    if (!pack || typeof pack === 'string' || imageIn(pack, row, column, year) === undefined) return year
+    return firstYearOf(pack, row, column, year)
   }
 
   /** The sheets around a place, as far as they are known. */

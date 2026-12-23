@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Bucket } from '../src/bucket.ts'
-import { imageIn, type Pack, readPack } from '../src/pack.ts'
+import { firstYearOf, imageIn, type Pack, readPack } from '../src/pack.ts'
 import { FakeBucket, isSigned, makePack } from './fake.ts'
 
 const ACCESS = {
@@ -61,6 +61,15 @@ test('a pack says which image a tile shows in every year', () => {
   assert.equal(String(file.subarray(pack.offsets[1], pack.offsets[2])), 'second')
   for (const year of [1815, 1816, 1820, 1821])
     assert.equal(imageIn(pack, 0, 0, year), undefined, 'codes 0 to 3')
+})
+
+test('a pack says since when a tile shows an image, also when another one came in between', () => {
+  // Service 8 is 1850 and one per year follows. 1852 looks different, and 1853 shows the first image again.
+  const pack = readPack(
+    buffer(makePack([Buffer.from('a'), Buffer.from('b')], (_, s) => (s === 10 ? 5 : 4))),
+  ) as Pack
+  const since = (year: number) => firstYearOf(pack, 0, 0, year)
+  assert.deepEqual([1815, 1852, 1853, 2026].map(since), [1815, 1852, 1815, 1815])
 })
 
 test('a pack with long tables says how much to read', () => {

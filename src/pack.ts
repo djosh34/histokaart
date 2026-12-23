@@ -33,9 +33,21 @@ export function readPack(head: ArrayBuffer): Pack | number {
 }
 
 /** The number of the image that a tile shows in a year. Undefined where the source has no map. */
-export function imageIn({ codes }: Pack, row: number, column: number, year: number): number | undefined {
-  const service = SERVICE_YEARS.findLastIndex(first => first <= year)
-  const tile = (row % BLOCK) * BLOCK + (column % BLOCK)
-  const code = codes[tile * SERVICE_YEARS.length + service]!
+export function imageIn(pack: Pack, row: number, column: number, year: number): number | undefined {
+  const code = codesOf(pack, row, column)[serviceIn(year)]!
   return code < FIRST_IMAGE ? undefined : code - FIRST_IMAGE
+}
+
+/** The first year in which a tile shows the image of this year. */
+export function firstYearOf(pack: Pack, row: number, column: number, year: number): number {
+  const codes = codesOf(pack, row, column)
+  return SERVICE_YEARS[codes.indexOf(codes[serviceIn(year)]!)]!
+}
+
+const serviceIn = (year: number) => SERVICE_YEARS.findLastIndex(first => first <= year)
+
+/** What a tile shows in each service. */
+function codesOf({ codes }: Pack, row: number, column: number): Uint16Array {
+  const start = ((row % BLOCK) * BLOCK + (column % BLOCK)) * SERVICE_YEARS.length
+  return codes.subarray(start, start + SERVICE_YEARS.length)
 }
