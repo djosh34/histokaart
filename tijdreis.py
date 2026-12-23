@@ -39,8 +39,8 @@ BLANK = {
     '5c7e1c25fde178d9': 3,   # plain white JPEG
 }
 
-RATE = 600          # requests per second to Esri, at most. The owner allows up to 1000.
-CONNECTIONS = 400   # enough for 1000 requests per second at 0.4 s each
+RATE = 1000         # requests per second to Esri. The owner's maximum.
+CONNECTIONS = 400   # enough for that rate at 0.4 s per request
 PACKS = 6           # packs downloading or uploading at the same time
 STORAGE = 500 * GB  # $3.59 for 31 days at $6.95 per TB per 30 days. The owner's limit is $4.
 
