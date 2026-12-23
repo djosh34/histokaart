@@ -166,7 +166,8 @@ class Progress:
 
     def __init__(self, path):
         self.lock = threading.Lock()
-        self.db = sqlite3.connect(path, check_same_thread=False)
+        # Someone reading the file blocks a write. Wait for that instead of stopping the copy.
+        self.db = sqlite3.connect(path, check_same_thread=False, timeout=600)
         self.db.execute('CREATE TABLE IF NOT EXISTS packs (z, row, col, codes, images, size, md5,'
                         ' PRIMARY KEY (z, row, col))')
 
@@ -551,5 +552,5 @@ if __name__ == '__main__':
         sys.exit(str(e))
     except Exception as e:
         # Other exception texts can include private URLs, headers or input data.
-        print(e if isinstance(e, Stop) else f'Copy stopped: {type(e).__name__}', file=sys.stderr)
+        print(e if isinstance(e, (Stop, sqlite3.Error)) else f'Copy stopped: {type(e).__name__}', file=sys.stderr)
         sys.exit(2)   # systemd must not restart this one

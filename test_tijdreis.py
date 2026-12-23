@@ -1,7 +1,9 @@
 from collections import Counter
 import hashlib
 from pathlib import Path
+import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -125,6 +127,19 @@ class Copy(unittest.TestCase):
         both = [p for p in self.esri.asked if p[0] == 0 and (1, *p[1:]) in self.esri.asked and p[1] == 2]
         self.assertLessEqual(len(both), 9)   # only the first request per pack, to learn the ETag
         self.assertEqual(max(self.esri.asked.values()), 1)
+
+    def test_a_reader_of_the_progress_file_does_not_stop_the_copy(self):
+        self.run_copy()
+        self.assertEqual(self.progress.db.execute('PRAGMA busy_timeout').fetchone(), (600000,))
+        reader = sqlite3.connect(self.path, check_same_thread=False)
+        reader.execute('BEGIN')
+        reader.execute('SELECT * FROM packs').fetchone()
+        release = threading.Timer(0.3, reader.rollback)
+        release.start()
+        self.progress.add(9, 0, 0, [0], 0, (0, None))
+        release.join()
+        reader.close()
+        self.assertIn((0, 0), self.progress.done(9))
 
     def test_restart_continues_after_failed_upload(self):
         t.put_sheets(self.bucket, {})
