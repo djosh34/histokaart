@@ -553,20 +553,26 @@ test.describe('images', () => {
     for (const lines of colours) expect(lines).toBeGreaterThan(8)
   })
 
-  test('a gap stays a gap while the tiles next to it are on their way', async ({ page, site }) => {
+  test('a gap in the next map shows the grid, once that map is there', async ({ page, site }) => {
+    let isLate = true
     site.bucket.onPack = (level, pack) => (level === 10 ? stripes(level) : pack)
-    site.bucket.onImage = ({ level }) => {
-      if (level === 10) return new Promise(() => {})
+    site.bucket.onImage = async ({ level }) => {
+      while (isLate && level === 10) await new Promise(done => setTimeout(done, 50))
     }
     await page.goto(site.url)
     const app = new App(page)
     await app.shows(1900, 9)
     await app.pinch(50, 100)
-    // Tiles are 256 pixels high now, so one of these two is in a gap. The other shows the map from before the zoom.
-    const old = colourOf(1900, 9).join()
-    const shown = async () =>
-      [await app.colourAt(195, 330), await app.colourAt(195, 586)].filter(c => c.join() === old).length
-    await expect.poll(shown).toBe(1)
+    // Tiles are 256 pixels high now, so one of these two is in a gap.
+    const at = async (level: number) => {
+      const colours = [await app.colourAt(195, 330), await app.colourAt(195, 586)]
+      return colours.filter(colour => colour.join() === colourOf(1900, level).join()).length
+    }
+    await page.waitForTimeout(500)
+    expect(await at(9), 'the map before stays').toBe(2)
+    isLate = false
+    await expect.poll(() => at(10)).toBe(1)
+    expect(await at(9)).toBe(0)
   })
 
   test('a damaged image is fetched again, not kept', async ({ page, site }) => {
@@ -597,11 +603,11 @@ test.describe('images', () => {
     await page.goto(site.url)
     await new App(page).shows(1900, 6)
     await expect(page.locator('#series')).toHaveText('Topografische kaart 1:200.000')
-    const images = site.bucket.images().map(line => Number(line.split('/')[0]))
-    expect(new Set(images), 'the finest map, and level 5 for zooming out').toEqual(new Set([6, 5]))
+    const images = () => new Set(site.bucket.images().map(line => Number(line.split('/')[0])))
+    await expect.poll(images, 'the finest map, and those for zooming out').toEqual(new Set([6, 5, 4, 3]))
   })
 
-  test('in a half-copied level, copied places are sharp and the others show the sharpest lower level', async ({
+  test('at the edge of a half-copied level the whole screen shows the sharpest lower level', async ({
     page,
     site,
   }) => {

@@ -86,6 +86,7 @@ export function mountMap(
     density = Math.min(3, devicePixelRatio || 1)
     canvas.width = Math.round(width * density)
     canvas.height = Math.round(height * density)
+    fade = undefined
     draw()
     fetchSoon()
   }
@@ -163,21 +164,20 @@ export function mountMap(
     tiles.want(
       wanted.flatMap(level => cells(year, zoom, level)),
       [...cells(year, zoom, level, EDGE.ready), ...out.flat()],
-      nextViews(),
+      nextViews(level),
       state.x,
       state.y,
     )
   }
 
   /** Where someone can go from here: further along, in, out, or to another year. */
-  function nextViews(): Place[] {
+  function nextViews(level: number): Place[] {
     const { year, zoom } = state
-    const level = levelFor(zoom)
     const views = [cells(year, zoom, level, EDGE.later)]
     if (level < MAX_LEVEL) views.push(cells(year, zoom, level + 1))
     if (level > 0) views.push(cells(year, zoom - 1, level - 1, EDGE.ready))
     for (const step of NEARBY)
-      if (year + step >= FIRST_YEAR && year + step <= LAST_YEAR) views.push(cells(year + step))
+      if (year + step >= FIRST_YEAR && year + step <= LAST_YEAR) views.push(cells(year + step, zoom, level))
     return views.flat()
   }
 
@@ -223,7 +223,7 @@ export function mountMap(
       // With nothing on screen to keep, the new map builds up on the grid.
       if (!kept?.has('ready')) show(wanted)
       // A map that no longer covers the screen goes as soon as the next one can take over.
-      else if (!isLoading && !isLost && (now - goalSince >= REST || kept.has('loading'))) show(wanted, now)
+      else if (!isLoading && !isLost && (now - goalSince >= REST || hasHoles(kept))) show(wanted, now)
     }
 
     drawGrid()
@@ -254,6 +254,9 @@ export function mountMap(
     old.getContext('2d', { alpha: false })!.drawImage(canvas, 0, 0)
     fade = { view, since }
   }
+
+  const hasHoles = (states: Set<Found['state']>) =>
+    states.has('loading') || states.has('failed') || states.has('absent')
 
   /** Zoomed out this far, the map on screen would be a stamp of a great many tiles. */
   const tooFine = ({ level }: Layer) => level - levelFor(state.zoom) > OUT
@@ -289,14 +292,16 @@ export function mountMap(
     const scale = 2 ** (state.zoom - zoom)
     const metres = metresPerPixel(state.zoom) / density
     const [wide, high] = [canvas.width * scale, canvas.height * scale]
+    const left = (canvas.width - wide) / 2 + (x - state.x) / metres
+    const top = (canvas.height - high) / 2 + (state.y - y) / metres
     context.globalAlpha = 1 - part
-    context.drawImage(
-      old,
-      (canvas.width - wide) / 2 + (x - state.x) / metres,
-      (canvas.height - high) / 2 + (state.y - y) / metres,
-      wide,
-      high,
-    )
+    context.drawImage(old, left, top, wide, high)
+    // Around it, so that the new map does not come sooner there.
+    context.beginPath()
+    context.rect(0, 0, canvas.width, canvas.height)
+    context.rect(left, top, wide, high)
+    context.fillStyle = PAPER
+    context.fill('evenodd')
     context.globalAlpha = 1
   }
 
