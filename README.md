@@ -80,14 +80,14 @@ The copier stops at 460 GB in the bucket. That costs €4.97 for 31 days with VA
 
 An object `tiles/v1/{z}/{row >> 3}-{col >> 3}` holds 8 by 8 tiles for all services. `z`, `row` and `col` are Esri's numbers. The grid is RD New, EPSG:28992, origin x -30515500, y 31112400. Level 0 is 3251.206502413005 metres per pixel and each next level halves that. Numbers are little endian.
 
-| Bytes | Content |
-|---|---|
-| 0 | `HKT1` |
-| 4 | u32, number of services `S` |
-| 8 | u32, number of images `N` |
-| 12 | u16 `code[tile][service]`, `tile = (row & 7) * 8 + (col & 7)`, 64 × `S` values |
-| next | u32 `offset`, `N + 1` values, from the start of the object |
-| next | the original JPEG and PNG files |
+| Bytes | Content                                                                        |
+| ----- | ------------------------------------------------------------------------------ |
+| 0     | `HKT1`                                                                         |
+| 4     | u32, number of services `S`                                                    |
+| 8     | u32, number of images `N`                                                      |
+| 12    | u16 `code[tile][service]`, `tile = (row & 7) * 8 + (col & 7)`, 64 × `S` values |
+| next  | u32 `offset`, `N + 1` values, from the start of the object                     |
+| next  | the original JPEG and PNG files                                                |
 
 Services are in year order. The years 1816 to 1819, 1823 to 1829, 1830 to 1835 and 1836 to 1849 share one each. Code 0 means that Esri has no tile, 1 that the tile was not requested, 2 a transparent tile and 3 a white one. Code 4 and up is image `code - 4`. A pack without images has no object.
 
