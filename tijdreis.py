@@ -94,6 +94,7 @@ class Pace:
                 self.lowered = now
                 if len(self.speeds) > 1:
                     self.speeds.pop()   # back to the last speed that worked
+                print(f'Esri throttles: at most {self.speeds[-1]} requests/s from now on', flush=True)
             if now - self.slowed > 30:   # one halving per burst
                 self.rate, self.slowed = max(self.rate / 2, 2), now
                 print(f"Esri {'throttles' if throttled else 'fails'}: "

@@ -101,7 +101,7 @@ class Bucket:
             if response.getheader('ETag') == f'"{md5}"':
                 return size, md5
             print(f'Bucket retry after damaged {name}', flush=True)
-        raise Retry(f'{name} keeps arriving damaged')
+        raise Stop(f'{name} keeps arriving damaged')
 
     def read(self, name, first, last):
         return self.call('GET', name, Range=f'bytes={first}-{last}')[1]

@@ -14,7 +14,7 @@ Three rules keep the number of requests down:
 
 ### Storage
 
-Every object has the storage class One Zone - Infrequent Access, `ONEZONE_IA`. It lies in one data centre. If that is lost, the maps have to come from the sources again. `bucket.py` names the class on every upload and stops when a listing shows another one. Scaleway stores an upload even if its checksum is wrong, so `bucket.py` compares the MD5 that Scaleway reports with its own. It sends a damaged object again. If a pack still arrives damaged after five times, the copier stops with "already exists with other content" and a person has to upload that pack again.
+Every object has the storage class One Zone - Infrequent Access, `ONEZONE_IA`. It lies in one data centre. If that is lost, the maps have to come from the sources again. `bucket.py` names the class on every upload and stops when a listing shows another one. Scaleway stores an upload even if its checksum is wrong, so `bucket.py` compares the MD5 that Scaleway reports with its own. It sends a damaged object again. After five times the copier stops for good, and a person has to replace that object.
 
 The copier stops at 460 GB in the bucket. That costs €4.97 for 31 days with VAT, at the price from 2027 on, €0.000012 per GB per hour without. The limit for all storage together is €6. The 116.5 GB in the former US bucket cost at most €1.01 of that.
 
