@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { columnAt, metresPerPixel } from '../src/catalog.ts'
 import { App, expect, test } from './app.ts'
-import { EDITIONS } from './fake.ts'
+import { colourOf, EDITIONS } from './fake.ts'
 
 /** Metres that one screen pixel covers at the zoom the app starts with. */
 const SCALE = metresPerPixel(9)
@@ -161,6 +161,23 @@ test.describe('fingers', () => {
 })
 
 test.describe('images', () => {
+  test('a quick zoom out keeps the old picture, smaller, while the new level loads', async ({
+    app,
+    host,
+  }) => {
+    host.archive.onImage = () => new Promise(() => {})
+    for (let i = 0; i < 2; i++) {
+      await app.finger(1, 'down', 195, 122)
+      await app.finger(2, 'down', 195, 722)
+      await app.finger(1, 'move', 195, 322)
+      await app.finger(2, 'move', 195, 522)
+      await app.finger(1, 'up', 195, 322)
+      await app.finger(2, 'up', 195, 522)
+    }
+    expect(await app.colourAt(195, 400)).toEqual(colourOf(1900, 9))
+    await expect(app.page.locator('#note')).toContainText('laadt…')
+  })
+
   test('years that share an image cost no request', async ({ app, host }) => {
     host.archive.log = []
     await app.chooseYear(1894)

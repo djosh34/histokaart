@@ -38,7 +38,7 @@ export function mountTimeline(
 
   /** A label shows completely or not at all: never cut off at the edge or crossed by the red line. */
   function arrangeLabels() {
-    const half = band.clientWidth / 2 - 8
+    const half = band.clientWidth / 2 - 10 // where the tape starts to fade
     for (const label of labels) {
       const distance = Math.abs(label.year - position) * YEAR_WIDTH
       const hidden = distance + 15 > half || distance <= 19

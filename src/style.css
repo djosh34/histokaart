@@ -262,7 +262,7 @@ button {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, var(--ink), #072f3400 22px, #072f3400 calc(100% - 22px), var(--ink));
+  background: linear-gradient(90deg, var(--ink), #072f3400 10px, #072f3400 calc(100% - 10px), var(--ink));
 }
 #tape {
   position: absolute;

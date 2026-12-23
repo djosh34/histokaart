@@ -14,7 +14,8 @@ export type Shown = {
   state: Found['state']
 }
 
-const MIN_ZOOM = 2.5
+/** The whole country fits the width of a phone. */
+const MIN_ZOOM = 2
 /** Five levels past the finest image. Those are blurry, not blocked. */
 const MAX_ZOOM = 16
 /** The part of the RD grid with the Netherlands in it. */
@@ -43,6 +44,8 @@ export function mountMap(
   let fetching = 0
   let fetchedYear = state.year
   let started = false
+  /** The tiles of the last picture without holes. */
+  let complete: Place[] = []
 
   function resize() {
     width = canvas.clientWidth
@@ -162,19 +165,22 @@ export function mountMap(
     if (shownYear !== state.year) {
       const settled = arriving.state !== 'loading' && (arriving.ready || arriving.state !== 'failed')
       const waitedLong = arriving.ready && performance.now() - selected.since > PATIENCE
-      if (settled || waitedLong || !progress(cells(shownYear).places).ready) shownYear = state.year
+      const nothingToKeep = !progress(cells(shownYear).places).ready && !complete.some(isReady)
+      if (settled || waitedLong || nothingToKeep) shownYear = state.year
     }
 
+    const { places } = shownYear === state.year ? next : cells(shownYear)
+    if (!['loading', 'failed'].includes(progress(places).state)) complete = places
+    // While tiles are missing, the last complete picture lies underneath, larger or smaller than it was.
+    const under = complete !== places && complete[0]?.year === shownYear ? complete.filter(isReady) : []
+    const ready = places.filter(isReady)
     drawGrid()
-    let middle: number | undefined
-    let visible = false
-    const current = shownYear === state.year ? next : cells(shownYear)
-    current.places.forEach((place, i) => {
-      const level = drawPlace(place)
-      if (level !== undefined) visible = true
-      if (i === 0) middle = level
-    })
-    const level = middle ?? next.level
+    const coarser = places.filter(place => !isReady(place)).map(drawCoarser)
+    for (const place of [...under, ...ready]) drawPlace(place)
+
+    const visible = [...ready, ...under, ...coarser].some(Boolean)
+    const middle = places[0]!
+    const level = isReady(middle) ? bestLevel(middle).level : (coarser[0] ?? next.level)
     const place = {
       year: state.year,
       level,
@@ -187,42 +193,23 @@ export function mountMap(
     if (['loading', 'failed'].includes(arriving.state) && fetchedYear === state.year) fetchSoon()
   }
 
-  /** Draws a tile, or whatever is in memory for the same place and year. Returns the level it drew. */
-  function drawPlace(place: Place): number | undefined {
+  const isReady = (place: Place) => tiles.find(bestLevel(place)).state === 'ready'
+
+  function drawPlace(place: Place) {
     const best = bestLevel(place)
     const found = tiles.find(best)
-    if (found.state === 'ready') {
-      drawPart(found.image, best.level, place)
-      return best.level
-    }
-    if (found.state === 'gap' || found.state === 'absent') return
-    let level: number | undefined
-    for (let above = best; above.level > 0 && level === undefined; ) {
-      above = parent(above)
-      const coarser = tiles.find(above)
-      if (coarser.state !== 'ready') continue
-      drawPart(coarser.image, above.level, place)
-      level = above.level
-    }
-    return drawFiner(place, 2) ?? level
+    if (found.state === 'ready') drawPart(found.image, best.level, place)
   }
 
-  function drawFiner(place: Place, depth: number): number | undefined {
-    let level: number | undefined
-    for (let i = 0; i < 4; i++) {
-      const child = {
-        year: place.year,
-        level: place.level + 1,
-        row: place.row * 2 + (i >> 1),
-        column: place.column * 2 + (i & 1),
-      }
-      const found = tiles.find(child)
-      if (found.state === 'ready') {
-        drawPart(found.image, child.level, child)
-        level = child.level
-      } else if (depth > 1) level = drawFiner(child, depth - 1) ?? level
-    }
-    return level
+  /** Fills a missing tile from the nearest coarser image in memory. Returns its level. A gap in the source stays a gap. */
+  function drawCoarser(place: Place): number | undefined {
+    let above = bestLevel(place)
+    if (tiles.find(above).state === 'gap') return
+    while (above.level > 0 && tiles.find(above).state !== 'ready') above = parent(above)
+    const found = tiles.find(above)
+    if (found.state !== 'ready') return
+    drawPart(found.image, above.level, place)
+    return above.level
   }
 
   /** Draws the part of an image from `imageLevel` that covers `place`. */
