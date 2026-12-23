@@ -28,7 +28,7 @@ test.describe('opening', () => {
     // from 1951 to 1964.
     const early = { ...SHEET, editions: [1894, 1902, 1920], through: 1924 }
     const late = { ...early, editions: [1931], from: 1930, through: 1950 }
-    site.bucket.sheets = [early, late, { ...late, editions: [1965], from: 1965, through: 2000 }]
+    site.bucket.sheets = [early, late, { ...late, editions: [1958, 1975], from: 1965, through: 2000 }]
     await page.goto(site.url)
     const app = new App(page)
     await app.shows(1900, 9)
@@ -39,7 +39,8 @@ test.describe('opening', () => {
       [1927, 1902],
       [1934, 1902],
       [1940, 1931],
-      [1970, 1965],
+      [1970, 1958],
+      [1980, 1958],
     ] as const) {
       await app.chooseYear(year)
       await expect(note, String(year)).toHaveText(`kaart uit ${date}`)

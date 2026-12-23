@@ -21,7 +21,7 @@ export type Shown = {
   /** Level and sheet of the selected year in the middle of the screen. The index does not know every sheet. */
   level: number
   sheet?: Sheet
-  /** The year in which the index lists that sheet. */
+  /** The year in the index that tells which edition of that sheet it is. */
   sheetYear: number
   /** Whether there is any map on screen. */
   visible: boolean
@@ -213,11 +213,10 @@ export function mountMap(
     const named = bestLevel(top && year === state.year ? top : middle)
     const visible = fresh.length > 0 || under.length > 0
     const { level } = named
-    const sheetIn = (year: number) => sheetAt(tiles.sheets(state.x, state.y), year, level, state.x, state.y)
-    const listed = indexYear(state.year, level, year => tiles.firstYear({ ...named, year }))
+    const sheetIn = (when: number) => sheetAt(tiles.sheets(state.x, state.y), when, level, state.x, state.y)
+    const sheetYear = indexYear(state.year, level, when => tiles.firstYear({ ...named, year: when }))
     // The index has holes, so it may know the sheet only from a later year on.
-    const sheetYear = sheetIn(listed) ? listed : state.year
-    const sheet = sheetIn(sheetYear)
+    const sheet = sheetIn(sheetYear) ?? sheetIn(state.year)
     onShown({ year, level, sheet, sheetYear, visible, state: arriving })
     // What arrived or failed can call for images or coarser levels that were unknown at the last request.
     if (['loading', 'failed'].includes(arriving) && fetchedYear === state.year) fetchSoon()

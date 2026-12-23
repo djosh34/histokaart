@@ -68,9 +68,16 @@ test('a map is as old as the first year that shows it, with two exceptions', () 
   const since = (first: number) => () => first
   assert.equal(indexYear(1992, 11, since(1986)), 1986)
   assert.equal(indexYear(1995, 11, since(1993)), 1994, 'the finest maps of 1993 have the sheets of 1994')
-  const asItself = (year: number) => year
-  assert.equal(indexYear(2003, 8, asItself), 2002, 'the same map in other colours')
-  assert.equal(indexYear(2003, 9, asItself), 2003)
+  assert.equal(
+    indexYear(2003, 8, year => (year === 2004 ? 1995 : year)),
+    1995,
+    '2003 in other colours',
+  )
+  assert.equal(
+    indexYear(2003, 8, year => year),
+    2003,
+    'a new map in 2003',
+  )
 })
 
 test('zooming past the finest image keeps the finest level', () => {
