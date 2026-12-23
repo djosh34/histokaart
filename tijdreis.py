@@ -5,6 +5,7 @@ from array import array
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import fcntl
+import gzip
 import hashlib
 import http.client
 import json
@@ -168,7 +169,7 @@ class Bucket:
                 return found
             start = dict(startFileName=page['nextFileName'], startFileId=page['nextFileId'])
 
-    def put(self, name, data):
+    def put(self, name, data, **headers):
         """Store once. B2 checks the SHA-1. A lost reply must not lead to a second copy."""
         info = len(data), hashlib.sha1(data).hexdigest()
 
@@ -176,7 +177,7 @@ class Bucket:
             files = b2.call('b2_list_file_versions', prefix=name, maxFileCount=1)['files']
             if files and files[0]['fileName'] == name:
                 return files[0]['contentLength'], files[0]['contentSha1']
-            b2.put(name, data, info[1])
+            b2.put(name, data, info[1], **headers)
             return info
         require(self.retry(work) == info, f'{name} already exists with other content')
         return info
@@ -409,8 +410,7 @@ class Copy:
         self.stored = sum(size for size, _ in stored.values())
         for name, info in self.progress.objects().items():
             require(stored.get(name) == info, f'{name} is missing or changed in B2')
-        if ROOT + 'sheets.json' not in stored:
-            self.bucket.put(ROOT + 'sheets.json', encode(dict(credit='Kadaster', sheets=sheets())))
+        put_sheets(self.bucket, stored)
         for z in LEVELS:
             self.level(z)
 
@@ -453,6 +453,37 @@ def sheets():
     return [item for item in found if item]
 
 
+def squares(index):
+    """Cut the index into the squares of the level 8 packs, so a phone needs only one small file."""
+    size, found = 8 * SIZE0 / 2 ** 8, {}
+    for item in index:
+        xs, ys = zip(*(point for ring in item['rings'] for point in ring))
+        for row in range(int((Y0 - max(ys)) // size), int((Y0 - min(ys)) // size) + 1):
+            for col in range(int((min(xs) - X0) // size), int((max(xs) - X0) // size) + 1):
+                found.setdefault(f'{ROOT}sheets/{row}-{col}.json', []).append(item)
+    return {name: gzip.compress(encode(dict(credit='Kadaster', sheets=items)), mtime=0)
+            for name, items in found.items()}
+
+
+def read_index(bucket, size):
+    return json.loads(bucket.read(ROOT + 'sheets.json', 0, size - 1))['sheets']
+
+
+def put_sheets(bucket, stored):
+    """Store the sheet index, whole and per square. Browsers unpack the squares themselves."""
+    if ROOT + 'sheets.json' in stored:
+        index = read_index(bucket, stored[ROOT + 'sheets.json'][0])
+    else:
+        index = sheets()
+        bucket.put(ROOT + 'sheets.json', encode(dict(credit='Kadaster', sheets=index)))
+    headers = {'Content-Type': 'application/json', 'X-Bz-Info-b2-content-encoding': 'gzip'}
+    with ThreadPoolExecutor(PACKS) as pool:
+        jobs = [pool.submit(bucket.put, name, data, **headers)
+                for name, data in squares(index).items() if name not in stored]
+    for job in jobs:
+        job.result()
+
+
 def inside(rings):
     """A point inside a sheet: the middle of the widest crossing of a line through its centre."""
     ys = [y for ring in rings for _, y in ring]
@@ -481,10 +512,10 @@ def uncovered(index, z, tables):
 def check(esri, bucket, progress, samples=1000):
     """Compare the whole archive with the lookup tables, and samples of it with Esri."""
     stored, objects = bucket.list(ROOT), progress.objects()
-    extra = {ROOT + 'sheets.json', ROOT + 'manifest.json'}
-    require({k: v for k, v in stored.items() if k not in extra} == objects, 'B2 differs from the tables')
-    size, _ = stored[ROOT + 'sheets.json']
-    index = json.loads(bucket.read(ROOT + 'sheets.json', 0, size - 1))['sheets']
+    index = read_index(bucket, stored[ROOT + 'sheets.json'][0])
+    expected = objects.keys() | squares(index).keys() | {ROOT + 'sheets.json'}
+    require(stored.keys() - {ROOT + 'manifest.json'} == expected
+            and all(stored[name] == info for name, info in objects.items()), 'B2 differs from the tables')
     counts, copied, skipped, gaps = [], [], [], []
     for z in LEVELS:
         want = wanted(progress, z)

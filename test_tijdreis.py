@@ -40,7 +40,7 @@ class Bucket:
         return {k: (len(v), hashlib.sha1(v).hexdigest()) for k, v in self.files.items()
                 if k.startswith(prefix)}
 
-    def put(self, name, data):
+    def put(self, name, data, **headers):
         if self.fail:
             self.fail -= 1
             raise t.Stop('B2 down')
@@ -129,7 +129,7 @@ class Copy(unittest.TestCase):
         self.assertEqual(max(self.esri.asked.values()), 1)
 
     def test_restart_continues_after_failed_upload(self):
-        self.bucket.put('tiles/v1/sheets.json', b'{}')
+        t.put_sheets(self.bucket, {})
         self.bucket.fail = 1
         with self.assertRaisesRegex(t.Stop, 'B2 down'):
             self.run_copy()
@@ -174,6 +174,18 @@ class Sheets(unittest.TestCase):
     def test_no_layer_belongs_to_two_series(self):
         for layer in 'top25_1935tm1980', 'top250', 'top200', 'top50_2015totheden', 'tmk50vanaf1851':
             self.assertEqual(sum(layer.startswith(prefix) for prefix, _, _ in t.SERIES), 1, layer)
+
+    def test_squares_hold_every_sheet_that_touches_them(self):
+        def item(name, x, y, size):
+            return dict(sheet=name, rings=[[[x, y], [x, y + size], [x + size, y + size], [x + size, y], [x, y]]])
+        small, large = item('small', 121000, 487000, 1000), item('large', 100000, 460000, 60000)
+        cut = {name: t.json.loads(t.gzip.decompress(data))['sheets']
+               for name, data in t.squares([small, large]).items()}
+        size = t.SIZE0 / 2 ** 5
+        home = f'tiles/v1/sheets/{int((t.Y0 - 487400) // size)}-{int((121700 - t.X0) // size)}.json'
+        self.assertEqual([s['sheet'] for s in cut[home]], ['small', 'large'])
+        self.assertTrue(all(large in items for items in cut.values()))
+        self.assertEqual(sum(small in items for items in cut.values()), 1)
 
     def test_editions_and_years(self):
         ring = [[0, 0], [0, 10], [10, 10], [10, 0], [0, 0]]

@@ -27,7 +27,7 @@ An object `tiles/v1/{z}/{row >> 3}-{col >> 3}` holds 8 by 8 tiles for all servic
 
 Services are in year order. The years 1816 to 1819, 1823 to 1829, 1830 to 1835 and 1836 to 1849 share one each. Code 0 means that Esri has no tile, 1 that the tile was not requested, 2 a transparent tile and 3 a white one. Code 4 and up is image `code - 4`. A pack without images has no object.
 
-`tiles/v1/sheets.json` is Kadaster's sheet index, most detailed series first. Take the first sheet whose `zoom`, `from` to `through` and `rings` contain the level, year and place. Its likely edition is the last of `editions` that is not after the year. Undated series have a `period` instead. `tiles/v1/complete.json` lists the finished levels. In those, a missing pack means that there is no map. `tiles/v1/manifest.json` counts the codes per level and service, and lists the sheets without an image at their middle.
+`tiles/v1/sheets.json` is Kadaster's sheet index, most detailed series first. Take the first sheet whose `zoom`, `from` to `through` and `rings` contain the level, year and place. Its likely edition is the last of `editions` that is not after the year. Undated series have a `period` instead. `tiles/v1/sheets/{row >> 3}-{col >> 3}.json`, with the row and column of level 8, holds the sheets whose bounding box touches that square, in the same format and order. These files are stored with `gzip` as content encoding. A square without sheets has no file. `tiles/v1/complete.json` lists the finished levels. In those, a missing pack means that there is no map. `tiles/v1/manifest.json` counts the codes per level and service, and lists the sheets without an image at their middle.
 
 ### Run
 

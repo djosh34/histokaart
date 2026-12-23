@@ -113,11 +113,11 @@ class B2:
             require(len(data) == size, 'B2 read length mismatch')
             return data
 
-    def put(self, name, data, sha1):
+    def put(self, name, data, sha1, **headers):
         dest = self.call('b2_get_upload_url')
         uploaded = as_json(request(dest['uploadUrl'], data, {
             'Authorization': dest['authorizationToken'], 'X-Bz-File-Name': name,
-            'X-Bz-Content-Sha1': sha1, 'Content-Type': 'application/octet-stream',
+            'X-Bz-Content-Sha1': sha1, 'Content-Type': 'application/octet-stream', **headers,
         }, service='upload'))
         require(uploaded['fileName'] == name and uploaded['contentSha1'] == sha1
                 and uploaded['contentLength'] == len(data), 'B2 upload mismatch')
