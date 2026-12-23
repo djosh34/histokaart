@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Histokaart</title>
+  <rect width="512" height="512" fill="#072f34"/>
+  <g fill="#a9cdc2">
+    <rect x="72" y="150" width="14" height="212"/>
+    <rect x="132" y="150" width="14" height="116"/>
+    <rect x="192" y="150" width="14" height="116"/>
+    <rect x="306" y="150" width="14" height="116"/>
+    <rect x="366" y="150" width="14" height="116"/>
+    <rect x="426" y="150" width="14" height="212"/>
+  </g>
+  <rect x="245" y="96" width="22" height="320" fill="#ff4336"/>
+</svg>

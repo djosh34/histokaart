@@ -1,0 +1,21 @@
+{
+  "name": "histokaart",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "vite build",
+    "lint": "biome check . && tsc && tsc -p src/sw",
+    "test:unit": "node --test 'test/*.test.ts'",
+    "test:webkit": "playwright test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
+  }
+}

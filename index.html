@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#072f34">
+<meta name="description" content="Nederland op historische kaarten, van 1815 tot en met 2026.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Histokaart">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Histokaart</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-180.png">
+</head>
+<body>
+<main id="stage">
+  <canvas id="map" aria-label="Historische kaart"></canvas>
+  <div id="time">
+    <div id="tab" aria-hidden="true"></div>
+    <div id="band" role="slider" tabindex="0" aria-label="Jaar" aria-valuemin="1815" aria-valuemax="2026" aria-valuenow="1900">
+      <div id="window"><div id="tape" aria-hidden="true"></div></div>
+      <div id="needle"></div>
+    </div>
+  </div>
+</main>
+
+<div id="top">
+  <p id="label" aria-live="polite"><span id="series"></span><span id="note"></span></p>
+  <details id="credits">
+    <summary>Bron: Kadaster</summary>
+    <div>
+      <p>Bron: Kadaster. De kaarten zijn die van <a href="https://www.topotijdreis.nl/" target="_blank" rel="noopener">Topotijdreis</a>, een dienst van Kadaster en Esri Nederland.</p>
+      <p>Linksboven staat welke kaart je ziet en uit welk jaar die komt, volgens de bladindex van Kadaster. Dat jaar kan ouder zijn dan het gekozen jaar: in 1900 was een kaart uit 1894 soms nog de nieuwste.</p>
+    </div>
+  </details>
+  <div id="update" role="status" hidden>
+    <span>Nieuwe versie beschikbaar</span>
+    <button type="button" id="update-now">Bijwerken</button>
+    <button type="button" id="update-later">Later</button>
+  </div>
+</div>
+<script type="application/json" id="access">{}</script>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>
