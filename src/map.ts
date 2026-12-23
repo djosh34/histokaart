@@ -80,6 +80,8 @@ export function mountMap(
   let view: View = { ...state }
   /** The map to show, and since when that is the choice. */
   let goal: Layer | undefined
+  /** Whether the label names the map on screen already. */
+  let isNamed = false
   let goalSince = 0
   /** What the last request was for. */
   let fetched: Layer | undefined
@@ -276,6 +278,7 @@ export function mountMap(
     shown = layer
     late = new Map()
     fade = undefined
+    isNamed = false
     if (since === undefined) return
     old.width = canvas.width
     old.height = canvas.height
@@ -342,14 +345,17 @@ export function mountMap(
     const { year, level } = shown!
     const places = cells(year, state.zoom, level)
     const middle = tiles.find(places[0]!).state
+    const visible = places.some(place => tiles.find(place).state === 'ready')
     const sheets = tiles.sheets(state.x, state.y)
-    // For a short while the label keeps what it says.
-    if ((middle === 'loading' || !sheets) && !hasFailed && !isLong) return
     const sheetIn = (when: number) => sheetAt(sheets ?? [], when, level, state.x, state.y)
     const sheetYear = indexYear(year, level, when => tiles.firstYear({ ...places[0]!, year: when }))
     // The index has holes, so it may know the sheet only from a later year on.
     const sheet = sheetIn(sheetYear) ?? sheetIn(year)
-    const visible = places.some(place => tiles.find(place).state === 'ready')
+    // While the middle is on its way, or lies in a gap in the map around it, the label keeps what it says.
+    const isUnclear =
+      middle === 'loading' || (visible && (!sheets || (middle === 'gap' && !sheet && isNamed)))
+    if (isUnclear && !hasFailed && !isLong) return
+    isNamed = true
     const isLoading = isLong && (middle === 'loading' || !isSame(shown!, goal))
     const progress = hasFailed ? 'failed' : isLoading ? 'loading' : middle
     onShown({ year, level, sheet, sheetYear, visible, state: progress })
