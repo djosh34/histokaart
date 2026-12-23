@@ -128,9 +128,9 @@ export function mountMap(
     fetchedYear = state.year
     const { year, zoom } = state
     const level = levelFor(zoom)
-    const edge = cells(year, zoom, level, EDGE.ready).flatMap(withFallbacks)
     // A few coarse tiles of the surroundings fill the screen when someone zooms out.
-    if (level > 3) edge.push(...cells(year, zoom - 2.5, Math.max(0, level - 4)))
+    const coarse = level > 3 ? cells(year, zoom - 2.5, Math.max(0, level - 4)) : []
+    const edge = [...coarse, ...cells(year, zoom, level, EDGE.ready).flatMap(withFallbacks)]
     tiles.want(cells(year).flatMap(withFallbacks), edge, nextViews(), state.x, state.y)
   }
 
