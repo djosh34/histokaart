@@ -49,6 +49,8 @@ const FADE = 160
 const REST = 100
 /** While the map moves, the request is for where it will be after this long. */
 const LEAD = 400
+/** How long a fast movement counts for that. */
+const MOMENTUM = 600
 /** What loads within this time needs no words. */
 const PATIENCE = 600
 /** Years to preload around the chosen one, nearest first. Many of them share their images. */
@@ -71,7 +73,7 @@ export function mountMap(
   let fetching = 0
   let fetchedAt = 0
   /** Metres per millisecond, and when that was. */
-  let speed = { x: 0, y: 0, time: Number.NEGATIVE_INFINITY }
+  let speed = { x: 0, y: 0, time: 0 }
   let timer = 0
   /** The map on screen, and where the last frame showed it. */
   let shown: Layer | undefined
@@ -103,19 +105,17 @@ export function mountMap(
     const scale = metresPerPixel(state.zoom)
     const time = performance.now()
     const elapsed = Math.max(4, time - speed.time)
-    // Smooth, because the steps of a finger are uneven.
-    const old = elapsed < REST ? 0.6 : 0
-    speed = {
-      x: old * speed.x - ((1 - old) * dx * scale) / elapsed,
-      y: old * speed.y + ((1 - old) * dy * scale) / elapsed,
-      time,
-    }
+    const [x, y] = [(-dx * scale) / elapsed, (dy * scale) / elapsed]
+    // Someone who flicks goes on in that direction, so a slower moment in between does not count at once.
+    const slower = Math.exp(-elapsed / MOMENTUM)
+    const isFaster = elapsed < REST && Math.hypot(x, y) > slower * Math.hypot(speed.x, speed.y)
+    speed = isFaster ? { x, y, time } : { x: speed.x * slower, y: speed.y * slower, time }
     move(state.x - dx * scale, state.y + dy * scale)
   }
 
   /** Where the middle of the screen will be in a moment. */
   function ahead(): Point {
-    const lead = performance.now() - speed.time < REST ? LEAD : 0
+    const lead = LEAD * Math.exp((speed.time - performance.now()) / MOMENTUM)
     return { x: state.x + speed.x * lead, y: state.y + speed.y * lead }
   }
 
@@ -184,17 +184,20 @@ export function mountMap(
     const level = wanted.at(-1)!
     fetched = { year, level }
     const next = ahead()
+    const between = { x: (state.x + next.x) / 2, y: (state.y + next.y) / 2 }
     const out = Array.from({ length: Math.min(OUT, level) }, (_, i) =>
       cells(year, zoom - i - 1, level - i - 1, 0, next),
     )
     tiles.want(
       // What comes on screen goes first. What is there now may be gone when it arrives.
-      [next, state].flatMap(at => wanted.flatMap(level => cells(year, zoom, level, 0, at))),
+      [between, next, state].flatMap(at => wanted.flatMap(level => cells(year, zoom, level, 0, at))),
       [...cells(year, zoom, level, EDGE.ready, next), ...out.flat()],
       nextViews(level),
       next.x,
       next.y,
     )
+    // The movement slows down, so look again until this is about the place itself.
+    if (Math.hypot(next.x - state.x, next.y - state.y) > TILE * metresPerPixel(zoom)) fetchSoon()
   }
 
   /** Where someone can go from here: further along, in, out, or to another year. */
@@ -215,7 +218,6 @@ export function mountMap(
 
   /** The year or the view is final for now, so get what is missing. */
   function commit() {
-    speed.time = Number.NEGATIVE_INFINITY
     fetchNow()
     redraw()
   }

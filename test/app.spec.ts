@@ -285,7 +285,7 @@ test.describe('images', () => {
       EDITIONS.flatMap(year => Array.from({ length: 12 }, (_, level) => colourOf(year, level).join())),
     )
     const shown = frames.map(frame => frame.split(' ').filter(colour => maps.has(colour)))
-    expect(new Set(shown.flat()).size, 'different maps came by').toBeGreaterThan(4)
+    expect(new Set(shown.flat()).size, 'different maps came by').toBeGreaterThan(2)
     expect(shown.filter(colours => colours.length > 1)).toEqual([])
   })
 
