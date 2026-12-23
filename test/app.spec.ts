@@ -268,12 +268,13 @@ test.describe('images', () => {
       await away(direction)
       await app.idle(site.bucket)
     }
-    site.bucket.log = []
+    // Without the bucket: everything has to come from the phone.
+    await site.stop()
     for (let trip = 0; trip < 3; trip++) {
       await away(1)
       await away(-1)
     }
-    expect(site.bucket.log).toEqual([])
+    await site.start()
   })
 
   test('a gap in the source shows the grid, also when zoomed in deep', async ({ app, site }) => {
