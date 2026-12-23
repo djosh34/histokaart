@@ -103,6 +103,12 @@ class Copy(unittest.TestCase):
                 self.run_copy()
             self.assertEqual(self.lookup(2, 2, 146, 146), tile(2, 2, 146, 146))
 
+    def test_check_finds_packs_copied_under_a_narrower_rule(self):
+        with patch.object(t, 'SHARED_LEVELS', 0):
+            self.run_copy()
+        with self.assertRaisesRegex(t.Stop, 'lacks tiles'):
+            t.check(self.esri, self.bucket, self.progress, samples=5)
+
     def test_services_without_a_map_are_skipped(self):
         with patch.object(t, 'SHARED_LEVELS', 0):
             self.run_copy()
@@ -152,6 +158,10 @@ class Copy(unittest.TestCase):
 
 
 class Sheets(unittest.TestCase):
+    def test_no_layer_belongs_to_two_series(self):
+        for layer in 'top25_1935tm1980', 'top250', 'top200', 'top50_2015totheden', 'tmk50vanaf1851':
+            self.assertEqual(sum(layer.startswith(prefix) for prefix, _, _ in t.SERIES), 1, layer)
+
     def test_editions_and_years(self):
         ring = [[0, 0], [0, 10], [10, 10], [10, 0], [0, 0]]
         shown = dict(kaartserie_naam='Bonnebladen', identificatie='b348', naam='AMSTERDAM II',
@@ -174,11 +184,21 @@ class Reply:
         return self.headers.get(name.replace('-', ''))
 
 
+class Clock:
+    now = 1000
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
 class Requests(unittest.TestCase):
     def ask(self, *replies):
-        self.esri = t.Esri()
+        self.esri, self.clock = t.Esri(), Clock()
         with patch.object(t.http.client, 'HTTPSConnection') as connection, \
-                patch.object(t.time, 'sleep'):
+                patch.object(t, 'time', self.clock):
             connection.return_value.getresponse.side_effect = replies
             return self.esri.get(0, 1, 2, 3)
 
@@ -187,6 +207,19 @@ class Requests(unittest.TestCase):
                          Reply(200, WHITE, ETag='tag'))
         self.assertEqual(reply, ('tag', WHITE))
         self.assertLess(self.esri.pace.rate, t.RATE * 0.6)
+        self.assertGreaterEqual(self.clock.now, 1007)
+
+    def test_pause_holds_requests_that_already_wait(self):
+        pace, clock = t.Pace(), Clock()
+        sleep, pauses = clock.sleep, [7]
+
+        def throttled_meanwhile(seconds):
+            sleep(seconds)
+            if pauses:
+                pace.slower(pauses.pop())
+        with patch.object(t, 'time', clock), patch.object(clock, 'sleep', throttled_meanwhile):
+            pace.wait()
+        self.assertGreaterEqual(clock.now, 1007)
 
     def test_missing_tile(self):
         self.assertEqual(self.ask(Reply(404)), (None, None))

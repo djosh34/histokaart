@@ -9,7 +9,7 @@ Esri has 185 services for the 212 years. The copier asks for at most 300 tiles p
 Three rules keep the number of requests down:
 
 - Esri stores tiles in bundles of 128 by 128, and the `ETag` of a tile is that of its bundle. Services with the same `ETag` get one request. The copier keeps comparing a small sample of them.
-- A tile is requested when the tile above it, or one of that tile's neighbours, holds a map. Up to level 8 a map in any year counts for all years. Below that, a map two levels up counts too. The others get code 1.
+- A tile is requested when the tile above it, or one of that tile's neighbours, holds a map. Up to level 9 a map in any year counts for all years. Below that, a map two levels up counts too. The others get code 1.
 - Identical images in a pack are stored once. The two blank tiles are not stored at all.
 
 ### Format

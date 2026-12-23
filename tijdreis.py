@@ -24,7 +24,7 @@ HOST = 'tiles.arcgis.com'
 TILE = '/tiles/nSZVuSZjHpEZZbRo/arcgis/rest/services/Historische_tijdreis_{}/MapServer/tile/{}/{}/{}'
 SHARED = {1816: 1819, 1823: 1829, 1830: 1835, 1836: 1849}   # these years share one service
 LEVELS = range(12)
-SHARED_LEVELS = 8   # up to here a map in one year makes the tile wanted for every year
+SHARED_LEVELS = 9   # up to here a map in one year makes the tile wanted for every year
 START = [(r, c) for r in range(35, 39) for c in range(35, 39)]   # level 0, far beyond every service
 X0, Y0, SIZE0 = -30515500, 31112400, 256 * 3251.206502413005     # RD New, EPSG:28992
 AMSTERDAM = 121700, 487400
@@ -65,22 +65,26 @@ class Pace:
     def __init__(self):
         self.lock = threading.Lock()
         self.rate = RATE
-        self.next = self.slowed = 0
+        self.next = self.slowed = self.resume = 0
         self.requests = 0
 
     def wait(self):
-        with self.lock:
-            now = time.monotonic()
-            turn = max(now, self.next)
-            self.next = turn + 1 / self.rate
-            self.rate = min(RATE, self.rate + 0.005)
-            self.requests += 1
-        time.sleep(turn - now)
+        while True:
+            with self.lock:
+                now = time.monotonic()
+                turn = max(now, self.next, self.resume)
+                self.next = turn + 1 / self.rate
+            time.sleep(turn - now)
+            with self.lock:
+                if time.monotonic() >= self.resume:   # else Esri asked for a pause meanwhile
+                    self.rate = min(RATE, self.rate + 0.005)
+                    self.requests += 1
+                    return
 
     def slower(self, pause):
         with self.lock:
             now = time.monotonic()
-            self.next = max(self.next, now + pause)
+            self.resume = max(self.resume, now + pause)
             if now - self.slowed > 30:   # one halving per burst of refusals
                 self.rate, self.slowed = max(self.rate / 2, 2), now
                 print(f'Esri throttles: {self.rate:.0f} requests/s after {pause} s', flush=True)
@@ -249,8 +253,8 @@ def wanted(progress, z):
 
     A tile is wanted when its parent, or a neighbour of that parent, holds a map. Blank sea and
     foreign land around the maps would otherwise take most of the requests. Some services lack a
-    level, such as 0 and 1 for 1924. So up to level 8 a map in one service counts for all of them,
-    and below that a map two levels up counts too.
+    level, such as 0 and 1 for 1924, and the most detailed series starts at level 9. So up to that
+    level a map in one service counts for all of them. Below it a map two levels up counts too.
     """
     everything = (1 << len(SERVICES)) - 1
     if z == 0:
@@ -396,7 +400,7 @@ class Copy:
 # Kadaster's sheet index, most detailed series first, with the levels that show each series.
 METADATA = ('https://services.arcgis.com/nSZVuSZjHpEZZbRo/arcgis/rest/services/'
             'Topotijdreis_metadata/FeatureServer')
-SERIES = [('top25', 9, 11), ('bonnebladen', 9, 11), ('top50', 7, 8), ('tmk50', 7, 11),
+SERIES = [('top25_', 9, 11), ('bonnebladen', 9, 11), ('top50', 7, 8), ('tmk50', 7, 11),
           ('tmk1850', 7, 11), ('nettekeningen', 7, 11), ('tranchot', 7, 11), ('krayenhoff', 7, 11),
           ('top250', 5, 6), ('wegenkaart', 5, 6), ('esso', 5, 6), ('top200', 5, 6),
           ('gemeentekaart', 0, 4), ('herziening', 0, 6), ('nieuwe', 0, 6), ('algemenekaart', 0, 6),
@@ -477,6 +481,11 @@ def check(esri, bucket, progress, samples=1000):
         total, tables = [Counter() for _ in SERVICES], {}
         for row, col, codes in progress.level(z):
             tables[row, col] = codes
+            for t in range(64):
+                bits = want.get((row * 8 + t // 8, col * 8 + t % 8), 0)
+                part = codes[t * len(SERVICES):(t + 1) * len(SERVICES)]
+                require(not any(bits >> s & 1 and code == SKIPPED for s, code in enumerate(part)),
+                        f'{pack_name(z, row, col)} lacks tiles that it should have')
             for i, code in enumerate(codes):
                 total[i % len(SERVICES)][min(code, IMAGE)] += 1
             for i in random.sample(range(len(codes)), 40):
