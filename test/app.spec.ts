@@ -137,9 +137,7 @@ test.describe('fingers', () => {
 
   test('a flick glides on and a touch stops it', async ({ app }) => {
     const before = await app.saved()
-    await app.finger(1, 'down', 200, 300)
-    for (let i = 1; i <= 5; i++) await app.finger(1, 'move', 200 + i * 15, 300)
-    await app.finger(1, 'up', 275, 300)
+    await app.flick([200, 300], [275, 300])
     await app.page.waitForTimeout(150)
     await app.finger(1, 'down', 200, 300)
     const stopped = await app.saved()

@@ -119,6 +119,31 @@ export class App {
     await this.finger(id, 'up', ...to)
   }
 
+  /** A fast drag that ends while moving. It runs inside the page, so a slow test runner does not slow the finger. */
+  async flick(from: [number, number], to: [number, number]) {
+    await this.page.evaluate(
+      async ([[x, y], [toX, toY]]) => {
+        const send = (type: string, part: number) =>
+          document.elementFromPoint(x, y)!.dispatchEvent(
+            new PointerEvent(`pointer${type}`, {
+              pointerId: 1,
+              isPrimary: true,
+              clientX: x + (toX - x) * part,
+              clientY: y + (toY - y) * part,
+              bubbles: true,
+            }),
+          )
+        send('down', 0)
+        for (let step = 1; step <= 5; step++) {
+          await new Promise(done => setTimeout(done, 10))
+          send('move', step / 5)
+        }
+        send('up', 1)
+      },
+      [from, to] as const,
+    )
+  }
+
   async chooseYear(year: number) {
     const { page } = this
     const now = Number(await page.locator('#tab').textContent())
