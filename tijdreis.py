@@ -320,17 +320,17 @@ class Copy:
                 if code is None:
                     code = images[data] = IMAGE + len(images)
             codes[t * len(SERVICES) + s] = code
-        info = 0, None
+        name, info = pack_name(z, row, col), (0, None)
         if images:
             data = pack(codes, images)
-            name, info = pack_name(z, row, col), facts(data)
-            # A pack from just before a stop can be there without a record. Phones may have read it.
-            require(self.found.get(name, info) == info, f'{name} already exists with other content')
-            if name not in self.found:
-                with self.lock:
-                    require(self.stored + len(data) <= STORAGE, 'The next pack would exceed €6 per month')
-                    self.stored += len(data)
-                self.bucket.put(name, data)
+            info = facts(data)
+        # A pack from just before a stop can be there without a record. Phones may have read it.
+        require(self.found.get(name, info) == info, f'{name} already exists with other content')
+        if images and name not in self.found:
+            with self.lock:
+                require(self.stored + len(data) <= STORAGE, 'The next pack would exceed €6 per month')
+                self.stored += len(data)
+            self.bucket.put(name, data)
         self.progress.add(z, row, col, codes, len(images), info)
 
     def level(self, z):

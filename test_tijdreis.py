@@ -153,8 +153,10 @@ class Copy(unittest.TestCase):
         with patch.object(t.Progress, 'objects', return_value={}):
             t.Copy(self.esri, self.bucket, t.Progress(self.path.with_name('new.db'))).run()
             self.bucket.files[name] = b'other'
-            with self.assertRaisesRegex(t.Stop, 'other content'):
-                t.Copy(self.esri, self.bucket, t.Progress(self.path.with_name('newer.db'))).run()
+            for esri_now in self.esri.tile, lambda *p: CLEAR:   # another pack, or no map at all
+                self.esri.stopped = None
+                with patch.object(self.esri, 'tile', esri_now), self.assertRaisesRegex(t.Stop, 'other content'):
+                    t.Copy(self.esri, self.bucket, t.Progress(self.path.with_name('newer.db'))).run()
 
     def test_check_compares_the_small_files_too(self):
         self.run_copy()
