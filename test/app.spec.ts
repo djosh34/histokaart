@@ -181,6 +181,27 @@ test.describe('fingers', () => {
     await app.shows(1912, 9)
   })
 
+  test('a wheel over the tape and then over the map ends the roll after a tap', async ({ app }) => {
+    const year = await app.page.evaluate(async () => {
+      const wait = (time: number) => new Promise(done => setTimeout(done, time))
+      const wheel = (id: string, y: number, deltaY: number) => {
+        const init = { deltaY, clientX: 195, clientY: y, bubbles: true, cancelable: true }
+        document.getElementById(id)!.dispatchEvent(new WheelEvent('wheel', init))
+      }
+      const finger = { pointerId: 1, isPrimary: true, bubbles: true, clientX: 195 + 20 * 8, clientY: 800 }
+      document.getElementById('band')!.dispatchEvent(new PointerEvent('pointerdown', finger))
+      document.getElementById('stage')!.dispatchEvent(new PointerEvent('pointerup', finger))
+      await wait(80)
+      wheel('band', 800, 5)
+      await wait(40)
+      wheel('map', 300, 1)
+      await wait(400)
+      return Number(document.getElementById('tab')!.textContent)
+    })
+    expect(year).toBeLessThan(1920)
+    await app.shows(year, 9)
+  })
+
   for (const interrupt of ['a touch on the map', 'leaving the app'])
     test(`${interrupt} ends the roll after a tap on the tape`, async ({ app }) => {
       await app.finger(1, 'down', 195 + 20 * 8, YEAR_BAND)

@@ -5,7 +5,7 @@
 export type Surface = 'map' | 'year'
 
 type Actions = {
-  /** A finger landed on the map or the timeline. */
+  /** A finger landed on the map or the timeline, or a wheel turned over it. */
   touch(): void
   pan(dx: number, dy: number): void
   zoom(factor: number, x: number, y: number): void
@@ -200,6 +200,7 @@ export function mountInput(
     if (!surface) return
     event.preventDefault()
     stopMotion()
+    on.touch()
     if (surface === 'map')
       on.zoom(Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.002)), event.clientX, event.clientY)
     else on.scrub(-(Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY) / 5)
