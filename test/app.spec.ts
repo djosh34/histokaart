@@ -522,7 +522,7 @@ test.describe('images', () => {
   })
 
   test('on a large screen one level out is ready in memory', async ({ page, site }) => {
-    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.setViewportSize({ width: 1920, height: 1080 })
     await page.addInitScript(() => {
       localStorage.setItem('histokaart', '{"year":1900,"x":121700,"y":487400,"zoom":9.25}')
     })
@@ -534,18 +534,18 @@ test.describe('images', () => {
       Cache.prototype.match = () => new Promise(() => {})
       window.fetch = () => new Promise(() => {})
     })
-    await app.finger(1, 'down', 720, 250)
-    await app.finger(2, 'down', 720, 650)
-    await app.finger(1, 'move', 720, 360)
-    await app.finger(2, 'move', 720, 540)
+    await app.finger(1, 'down', 960, 340)
+    await app.finger(2, 'down', 960, 740)
+    await app.finger(1, 'move', 960, 440)
+    await app.finger(2, 'move', 960, 640)
     for (const [x, y] of [
-      [720, 450],
+      [960, 540],
       [3, 3],
-      [1435, 3],
-      [3, 895],
-      [1435, 895],
+      [1915, 3],
+      [3, 1075],
+      [1915, 1075],
     ] as const)
-      await expect.poll(() => app.colourAt(x, y), `colour at ${x},${y}`).toEqual(colourOf(1900, 8))
+      await expect.poll(() => app.colourAt(x, y), `colour at ${x},${y}`).toEqual(colourOf(1900, 9))
   })
 
   test('a storage that was slow once still shows its maps without a connection', async ({
