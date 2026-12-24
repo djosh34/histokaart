@@ -792,26 +792,32 @@ test.describe('images', () => {
     await app.shows(1970, 9)
   })
 
-  test('a strip of map behind the timeline does not give an empty screen a name', async ({ page, site }) => {
-    // Maps from this row of packs on, and gaps above it. The index knows no sheet there.
-    const first = Math.ceil(rowAt(487_400, 9) / 8)
-    site.bucket.onPack = (_level, pack, name) => (Number(name.split(/[/-]/)[1]) < first ? GAPS : pack)
-    site.bucket.sheets = []
-    // Images to the south stay on their way, so the app is still loading all the time.
-    site.bucket.onImage = ({ row }) => {
-      if (row >= first * 8 + 1) return new Promise(() => {})
-    }
-    const y = 487_400 + (rowAt(487_400, 9) - first * 8) * 256 * SCALE + 370 * SCALE
-    await page.addInitScript(y => {
-      localStorage.setItem('histokaart', JSON.stringify({ year: 1900, x: 121_700, y, zoom: 9 }))
-    }, y)
-    await page.goto(site.url)
-    const app = new App(page)
-    await expect.poll(() => app.colourAt(195, 835)).toEqual(colourOf(1900, 9))
-    await expect(page.locator('#series')).toHaveText('Geen kaart op deze plek')
-    await page.waitForTimeout(1500)
-    await expect(page.locator('#series')).toHaveText('Geen kaart op deze plek')
-  })
+  for (const [where, below] of [
+    ['behind the timeline', 370],
+    ['in the lower half of the screen', 150],
+  ] as const)
+    test(`a map ${where} does not give a name to a gap in the middle`, async ({ page, site }) => {
+      // Maps from this row of packs on, and gaps above it. The index knows no sheet there.
+      const first = Math.ceil(rowAt(487_400, 9) / 8)
+      site.bucket.onPack = (_level, pack, name) =>
+        Number(name.split(/[/-]/)[1]) < first && name.startsWith('9/') ? GAPS : pack
+      site.bucket.sheets = []
+      // The pack on the right starts 100 pixels from the middle. Its images do not come, so the app keeps loading.
+      const right = Math.ceil(columnAt(121_700, 9) / 8) * 8
+      site.bucket.onImage = ({ level, column }) => {
+        if (level === 9 && column >= right) return new Promise(() => {})
+      }
+      const x = 121_700 + (right - columnAt(121_700, 9)) * 256 * SCALE - 100 * SCALE
+      const y = 487_400 + (rowAt(487_400, 9) - first * 8) * 256 * SCALE + below * SCALE
+      const view = JSON.stringify({ year: 1900, x, y, zoom: 9 })
+      await page.addInitScript(view => localStorage.setItem('histokaart', view), view)
+      await page.goto(site.url)
+      const app = new App(page)
+      await expect.poll(() => app.colourAt(195, 422 + below + 40)).toEqual(colourOf(1900, 9))
+      await expect(page.locator('#series')).toHaveText('Geen kaart op deze plek')
+      await page.waitForTimeout(1500)
+      await expect(page.locator('#series')).toHaveText('Geen kaart op deze plek')
+    })
 
   test('the label keeps its name where nothing has arrived yet', async ({ app, site }) => {
     await app.idle(site.bucket)
