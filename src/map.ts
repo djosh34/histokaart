@@ -399,8 +399,9 @@ export function mountMap(
     // The index has holes, so it may know the sheet only from a later year on.
     const sheet = sheetIn(sheetYear) ?? sheetIn(year)
     const isGap = !sheet && (middle === 'gap' || isClear(places[0]!))
-    // While the middle is on its way, or lies in a gap in the map around it, the label keeps what it says.
-    const isUnclear = middle === 'loading' || (visible && (!sheets || (isGap && isNamed)))
+    // While the middle is on its way, or lies between the tiles of the map around it, the label keeps what it says.
+    const isBetween = isGap && middle === 'gap'
+    const isUnclear = middle === 'loading' || (visible && (!sheets || (isBetween && isNamed)))
     const isUrgent = hasFailed || (isLong && !isGap)
     if (isUnclear && !isUrgent) return
     const isLoading = isLong && (middle === 'loading' || !isSame(shown!, goal))
@@ -415,8 +416,9 @@ export function mountMap(
     const found = tiles.find({ year, level, row, column })
     if (found.state !== 'ready') return false
     const { image } = found
-    const x = Math.floor((columnAt(state.x, level) - column) * image.width)
-    const y = Math.floor((rowAt(state.y, level) - row) * image.height)
+    // On the edge between two tiles this can be the one before, so stay inside it.
+    const x = clamp(Math.floor((columnAt(state.x, level) - column) * image.width), 0, image.width - 1)
+    const y = clamp(Math.floor((rowAt(state.y, level) - row) * image.height), 0, image.height - 1)
     pixel.clearRect(0, 0, 1, 1)
     pixel.drawImage(image, -x, -y)
     return pixel.getImageData(0, 0, 1, 1).data[3]! < 128
