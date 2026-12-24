@@ -38,7 +38,7 @@ const PACE = { quick: 300, slow: 700, least: 1 / 8 }
 /**
  * How many decoded images stay in memory, at 256 kB each: this many screens, but at least and at most so many images. That
  * holds the screen, the map before it, the edge and one level to zoom out. On a phone all three levels fit. A 4K window
- * always gets three screens, which can be more than the most.
+ * always gets three screens. That can be more than the most, and does not always hold the whole level to zoom out.
  */
 const KEEP_IMAGES = { screens: 6, least: 400, most: 800 }
 /** Tables take about 40 kB each. */

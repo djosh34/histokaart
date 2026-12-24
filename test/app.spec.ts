@@ -743,6 +743,16 @@ test.describe('images', () => {
     await app.shows(1970, 9)
   })
 
+  test('the label keeps its name where nothing has arrived yet', async ({ app, site }) => {
+    await app.idle(site.bucket)
+    site.bucket.onImage = () => new Promise(() => {})
+    // To a pack of which nothing was asked for yet, on the same sheet.
+    for (let i = 0; i < 7; i++) await app.drag([380, 300], [10, 300])
+    await expect(app.page.locator('#note')).toHaveText('kaart uit 1894, laadt…')
+    await expect(app.page.locator('#series')).toHaveText('Bonnebladen')
+    for (const x of [3, 195, 385]) expect(await app.colourAt(x, 300)).not.toEqual(colourOf(1900, 9))
+  })
+
   test('while a year loads, the label names the map on screen and says what is coming', async ({
     page,
     site,
