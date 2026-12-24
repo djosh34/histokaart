@@ -143,7 +143,9 @@ export class Tiles {
         free--
         return true
       })
-    this.screen = [...fit(ahead), ...screen]
+    fit(ahead)
+    // What is on screen now and stays there keeps its place in the order.
+    this.screen = [...ahead, ...screen].filter(place => known.has(keyOf(place)))
     this.edge = fit(edge)
     this.later = later
     this.areas = squaresAround(x, y)
