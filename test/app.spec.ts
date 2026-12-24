@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { columnAt, metresPerPixel, rowAt } from '../src/catalog.ts'
 import { App, expect, type Site, test } from './app.ts'
-import { colourOf, EDITIONS, GAPS, SHEET, stripes } from './fake.ts'
+import { colourOf, EDITIONS, edges, GAPS, SHEET, stripes } from './fake.ts'
 
 /** Metres that one screen pixel covers at the zoom the app starts with. */
 const SCALE = metresPerPixel(9)
@@ -835,6 +835,43 @@ test.describe('images', () => {
       await app.drag([195, 200], [195, 470])
       await series(page).toHaveText('Geen kaart op deze plek')
     })
+
+    test('is also where the image is transparent', async ({ page, site }) => {
+      site.bucket.onPack = level => edges(level)
+      site.bucket.sheets = []
+      // The middle of the screen lies 40 pixels above the map in its tile.
+      const y = 487_400 + ((rowAt(487_400, 9) % 1) * 256 - 88) * SCALE
+      const view = JSON.stringify({ year: 1900, x: 121_700, y, zoom: 9 })
+      await page.addInitScript(view => localStorage.setItem('histokaart', view), view)
+      await page.goto(site.url)
+      const app = new App(page)
+      await expect.poll(() => app.colourAt(195, 472)).toEqual(colourOf(1900, 9))
+      await series(page).toHaveText('Geen kaart op deze plek')
+      await app.drag([195, 400], [195, 350])
+      await series(page).toHaveText('Topografische Militaire Kaart & Bonnebladen')
+      await app.drag([195, 350], [195, 400])
+      await series(page).toHaveText('Geen kaart op deze plek')
+    })
+
+    for (const [images, text] of [
+      ['a map', 'Topografische Militaire Kaart & Bonnebladen'],
+      ['nothing', 'Geen kaart op deze plek'],
+    ] as const)
+      test(`on the edge between two tiles, ${images} at the start of the lower one counts`, async ({
+        page,
+        site,
+      }) => {
+        if (images === 'nothing') site.bucket.onPack = level => edges(level)
+        site.bucket.sheets = []
+        // The middle is exactly where one row of tiles ends and the next one starts.
+        const y = 31_112_400 - Math.floor(rowAt(487_400, 9)) * 256 * SCALE
+        expect(rowAt(y, 9) % 1).toBe(0)
+        const view = JSON.stringify({ year: 1900, x: 121_700, y, zoom: 9 })
+        await page.addInitScript(view => localStorage.setItem('histokaart', view), view)
+        await page.goto(site.url)
+        await expect.poll(() => new App(page).colourAt(195, 412)).toEqual(colourOf(1900, 9))
+        await series(page).toHaveText(text)
+      })
 
     test('loses the words about loading', async ({ page, site }) => {
       let release = () => {}
