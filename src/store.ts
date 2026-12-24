@@ -52,7 +52,10 @@ export function store(name: string, file: ArrayBuffer) {
     .finally(() => writing.delete(name))
 }
 
-const address = (name: string) => `maps/${name}`
+/** Packs that were replaced in the archive. What a phone has of the old ones is never used again. */
+const REPLACED = ['11/9429-9454']
+const address = (name: string) =>
+  REPLACED.some(pack => name === pack || name.startsWith(`${pack}/`)) ? `maps/2/${name}` : `maps/${name}`
 const opened = () => {
   shelves ??= open().catch(() => undefined)
   return shelves

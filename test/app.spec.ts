@@ -68,6 +68,31 @@ test.describe('opening', () => {
     expect(site.bucket.log).toEqual([])
   })
 
+  test('fetches a pack again that was replaced in the archive, and not the others', async ({
+    page,
+    site,
+  }) => {
+    // Before the app starts, the phone has two packs that say that there is no map.
+    const other = `11/${Math.floor(rowAt(455_413, 11) / 8)}-${Math.floor(columnAt(223_580, 11) / 8) - 1}`
+    await page.addInitScript(
+      ([other]) => {
+        localStorage.setItem('histokaart', '{"year":1932,"x":223580,"y":455413,"zoom":11}')
+        const match = Cache.prototype.match
+        Cache.prototype.match = function (...request) {
+          if (request[0] === 'maps/11/9429-9454' || request[0] === `maps/${other}`)
+            return Promise.resolve(new Response(new ArrayBuffer(0)))
+          return match.apply(this, request)
+        }
+      },
+      [other],
+    )
+    await page.goto(site.url)
+    const app = new App(page)
+    await expect.poll(() => app.colourAt(195, 422)).toEqual(colourOf(1932, 11))
+    await expect.poll(() => site.bucket.log).toContain('11/9429-9454 tables')
+    expect(site.bucket.log).not.toContain(`${other} tables`)
+  })
+
   test('opens without the host after one visit', async ({ app, site, context }) => {
     await app.idle(site.bucket)
     await app.page.close()
