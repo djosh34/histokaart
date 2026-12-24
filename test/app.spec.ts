@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { columnAt, metresPerPixel, rowAt } from '../src/catalog.ts'
 import { App, expect, type Site, test } from './app.ts'
-import { colourOf, EDITIONS, GAPS, SHEET, stripes } from './fake.ts'
+import { colourOf, EDITIONS, edges, GAPS, SHEET, stripes } from './fake.ts'
 
 /** Metres that one screen pixel covers at the zoom the app starts with. */
 const SCALE = metresPerPixel(9)
@@ -834,6 +834,21 @@ test.describe('images', () => {
       await series(page).toHaveText('Topografische Militaire Kaart & Bonnebladen')
       await app.drag([195, 200], [195, 470])
       await series(page).toHaveText('Geen kaart op deze plek')
+    })
+
+    test('is also where the image is transparent', async ({ page, site }) => {
+      site.bucket.onPack = level => edges(level)
+      site.bucket.sheets = []
+      // The middle of the screen lies 40 pixels above the map in its tile.
+      const y = 487_400 + ((rowAt(487_400, 9) % 1) * 256 - 88) * SCALE
+      const view = JSON.stringify({ year: 1900, x: 121_700, y, zoom: 9 })
+      await page.addInitScript(view => localStorage.setItem('histokaart', view), view)
+      await page.goto(site.url)
+      const app = new App(page)
+      await expect.poll(() => app.colourAt(195, 472)).toEqual(colourOf(1900, 9))
+      await series(page).toHaveText('Geen kaart op deze plek')
+      await app.drag([195, 400], [195, 350])
+      await series(page).toHaveText('Topografische Militaire Kaart & Bonnebladen')
     })
 
     test('loses the words about loading', async ({ page, site }) => {

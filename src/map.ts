@@ -67,6 +67,8 @@ export function mountMap(
   onShown: (s: Shown) => void,
 ) {
   const context = canvas.getContext('2d', { alpha: false })!
+  /** One pixel, to look at what is in an image. */
+  const pixel = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!
   const tiles = makeTiles(redraw)
   let width = 0
   let height = 0
@@ -396,16 +398,28 @@ export function mountMap(
     const sheetYear = indexYear(year, level, when => tiles.firstYear({ ...places[0]!, year: when }))
     // The index has holes, so it may know the sheet only from a later year on.
     const sheet = sheetIn(sheetYear) ?? sheetIn(year)
-    const isGap = middle === 'gap' && !sheet
+    const isGap = !sheet && (middle === 'gap' || isClear(places[0]!))
     // While the middle is on its way, or lies in a gap in the map around it, the label keeps what it says.
     const isUnclear = middle === 'loading' || (visible && (!sheets || (isGap && isNamed)))
-    const isUrgent = hasFailed || (isLong && middle !== 'gap')
+    const isUrgent = hasFailed || (isLong && !isGap)
     if (isUnclear && !isUrgent) return
     const isLoading = isLong && (middle === 'loading' || !isSame(shown!, goal))
     // Words about loading or the connection do not stay.
     isNamed = !hasFailed && !isLoading
-    const progress = hasFailed ? 'failed' : isLoading ? 'loading' : middle
+    const progress = hasFailed ? 'failed' : isLoading ? 'loading' : isGap ? 'gap' : middle
     onShown({ year, level, sheet, sheetYear, visible: visible && !isGap, state: progress })
+  }
+
+  /** Whether a tile is transparent in the middle of the screen. The images along the edge of a map are, beyond that edge. */
+  function isClear({ year, level, row, column }: Place): boolean {
+    const found = tiles.find({ year, level, row, column })
+    if (found.state !== 'ready') return false
+    const { image } = found
+    const x = Math.floor((columnAt(state.x, level) - column) * image.width)
+    const y = Math.floor((rowAt(state.y, level) - row) * image.height)
+    pixel.clearRect(0, 0, 1, 1)
+    pixel.drawImage(image, -x, -y)
+    return pixel.getImageData(0, 0, 1, 1).data[3]! < 128
   }
 
   function drawTile(place: Place) {

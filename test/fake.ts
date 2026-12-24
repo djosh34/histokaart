@@ -72,6 +72,12 @@ const packFor = remember((level: number) => makePack(imagesAt(level), imageCode)
 export const stripes = (level: number) =>
   makePack(imagesAt(level), (tile, service) => ((tile >> 3) % 2 ? 0 : imageCode(tile, service)))
 export const GAPS = makePack([], () => 0)
+/** The images along the edge of a map are transparent beyond it. These are in their upper half. */
+export const edges = (level: number) =>
+  makePack(
+    EDITIONS.flatMap(year => Array<Buffer>(64).fill(png(colourOf(year, level), 128))),
+    imageCode,
+  )
 
 export class FakeBucket {
   /** Reads since the last reset, in order: `9/2354-2355 tables` or `9/2354-2355 image 12`. */
@@ -195,17 +201,19 @@ function remember<K, V>(make: (key: K) => V): (key: K) => V {
   }
 }
 
-function png(colour: Colour): Buffer {
+function png(colour: Colour, clearRows = 0): Buffer {
   const size = 256
-  const row = Buffer.concat([Buffer.of(0), Buffer.concat(Array(size).fill(Buffer.from(colour)))])
+  const row = (alpha: number) =>
+    Buffer.concat([Buffer.of(0), Buffer.concat(Array(size).fill(Buffer.from([...colour, alpha])))])
+  const rows = Array.from({ length: size }, (_, i) => row(i < clearRows ? 0 : 255))
   const header = Buffer.alloc(13)
   header.writeUInt32BE(size, 0)
   header.writeUInt32BE(size, 4)
-  header.set([8, 2, 0, 0, 0], 8)
+  header.set([8, 6, 0, 0, 0], 8)
   return Buffer.concat([
     Buffer.from('89504e470d0a1a0a', 'hex'),
     chunk('IHDR', header),
-    chunk('IDAT', deflateSync(Buffer.concat(Array(size).fill(row)))),
+    chunk('IDAT', deflateSync(Buffer.concat(rows))),
     chunk('IEND', Buffer.alloc(0)),
   ])
 }
