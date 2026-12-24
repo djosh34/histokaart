@@ -24,7 +24,7 @@ The app is a folder of static files. There is no server. The page reads the buck
 | `src/catalog.ts`                               | The tile grid, the map series and the sheets                               |
 | `src/update.ts`, `src/sw/sw.ts`                | The offline copy of the app and the update notice                          |
 
-A pack starts with tables that say which image each of its 64 tiles shows in every year. After that the app reads ranges of bytes, each with several images that lie close together. Nothing changes under its name, so the phone fetches it once.
+A pack starts with tables that say which image each of its 64 tiles shows in every year. After that the app reads ranges of bytes, each with several images that lie close together. A pack keeps its name and its content, so the phone fetches it once. The exception is a repair of the archive, see [below](#run).
 
 The screen shows one map at a time: one year at one level. The next one waits until it covers the screen, and then they fade. What is missing shows the grid, never another map.
 
@@ -70,6 +70,8 @@ Three rules keep the number of requests down:
 - A tile is requested when the tile above it, or one of that tile's neighbours, holds a map. Up to level 9 a map in any year counts for all years. From there on, a map two levels up counts too. The others get code 1.
 - Identical images in a pack are stored once. The two blank tiles are not stored at all.
 
+Esri sometimes answers 404 for a tile it has. The copier asks twice before it records a tile as missing. The check below asks once more, later.
+
 #### Storage
 
 Every object has the storage class One Zone - Infrequent Access, `ONEZONE_IA`. It lies in one data centre. If that is lost, the maps have to come from the sources again. `bucket.py` names the class on every upload and stops when a listing shows another one. Scaleway stores an upload even if its checksum is wrong, so `bucket.py` compares the MD5 that Scaleway reports with its own. It sends a damaged object again. After five times the copier stops for good, and a person has to replace that object.
@@ -107,7 +109,11 @@ sudo systemd-run --collect --unit=histokaart-tijdreis --uid="$(id -un)" -p Worki
   /usr/bin/python3 -B -u tijdreis.py
 ```
 
-The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or Scaleway does not answer, or when Esri replaces a bundle during the copy. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Reading it makes the copier wait, and after ten minutes stop, so read a copy instead. Add `--check` when the copy is complete. It compares the bucket with the tables, checks the storage class of every object, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest.
+The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or Scaleway does not answer, or when Esri replaces a bundle during the copy. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Reading it makes the copier wait, and after ten minutes stop, so read a copy instead. Add `--check` when the copy is complete. It compares the bucket with the tables, checks the storage class of every object, asks Esri again for every tile with code 0, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest. That takes about half an hour.
+
+If Esri has maps that the archive lacks, the check fails and writes them to `missing.json` next to `progress.db`. Run `tijdreis.py --repair <that file>` in the same way. It asks Esri again, replaces only the packs concerned and prints the name of each. After a stop, run it again with the same file. Then run `--check` again.
+
+Images keep their codes in a replaced pack, but every new image moves all of them by 4 bytes. A phone that kept the old table would cut the images wrong. So after the repair, not before, release the app with the replaced packs in `REPAIRED` in `src/store.ts`. Then phones fetch those packs again and keep everything else.
 
 ### PDOK packages
 

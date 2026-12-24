@@ -153,6 +153,22 @@ def pack(codes, images):
                      struct.pack(f'<{len(offsets)}I', *offsets), *images])
 
 
+def is_map(data):
+    return data is not None and hashlib.sha256(data).hexdigest()[:16] not in BLANK
+
+
+def code_for(data, images):
+    """The code of a tile. A new image goes to the end of the pack's images, bytes to code."""
+    if data is None:
+        return ABSENT
+    if data not in images:
+        blank = BLANK.get(hashlib.sha256(data).hexdigest()[:16])
+        if blank:
+            return blank
+        images[data] = IMAGE + len(images)
+    return images[data]
+
+
 def unpack(data):
     """Return the codes and offsets from the first bytes of a pack."""
     magic, count, images = struct.unpack_from('<4sII', data)
@@ -165,6 +181,7 @@ class Progress:
     """The finished packs. Only their lookup tables stay on this device."""
 
     def __init__(self, path):
+        self.path = path
         self.lock = threading.Lock()
         # Someone reading the file blocks a write. Wait for that instead of stopping the copy.
         self.db = sqlite3.connect(path, check_same_thread=False, timeout=600)
@@ -174,7 +191,7 @@ class Progress:
     def add(self, z, row, col, codes, images, info):
         table = zlib.compress(array('H', codes).tobytes())
         with self.lock, self.db:
-            self.db.execute('INSERT INTO packs VALUES (?,?,?,?,?,?,?)',
+            self.db.execute('REPLACE INTO packs VALUES (?,?,?,?,?,?,?)',
                             (z, row, col, table, images, *info))
 
     def level(self, z):
@@ -182,6 +199,14 @@ class Progress:
             rows = self.db.execute('SELECT row, col, codes FROM packs WHERE z=?', (z,)).fetchall()
         for row, col, table in rows:
             yield row, col, array('H', zlib.decompress(table))
+
+    def codes(self, z, row, col):
+        """A pack's table, number of images, size and MD5. Without a record nothing is requested yet."""
+        with self.lock:
+            found = self.db.execute('SELECT codes, images, size, md5 FROM packs WHERE z=? AND row=? AND col=?',
+                                    (z, row, col)).fetchone()
+        return (array('H', zlib.decompress(found[0])), *found[1:]) if found else (
+            array('H', [SKIPPED] * (64 * len(SERVICES))), 0, 0, None)
 
     def done(self, z):
         with self.lock:
@@ -229,16 +254,24 @@ def wanted(progress, z):
     return want
 
 
+def unasked(progress, z, want):
+    """Wanted tiles that were never requested: pack row and column, tile and service."""
+    rest = dict(want)
+    for row, col, codes in progress.level(z):
+        for t in range(64):
+            bits, part = rest.pop((row * 8 + t // 8, col * 8 + t % 8), 0), codes[t * len(SERVICES):][:len(SERVICES)]
+            if bits and SKIPPED in part:
+                yield from ((row, col, t, s) for s, code in enumerate(part) if bits >> s & 1 and code == SKIPPED)
+    for (row, col), bits in rest.items():
+        yield from ((row >> 3, col >> 3, row % 8 * 8 + col % 8, s) for s in range(len(SERVICES)) if bits >> s & 1)
+
+
 def verify(progress, z, want):
     """Stop if a level lacks packs or tiles that the current rule wants."""
     missing = {(r >> 3, c >> 3) for r, c in want} - progress.done(z)
     require(not missing, f'Level {z} misses {len(missing)} packs')
-    for row, col, codes in progress.level(z):
-        for t in range(64):
-            bits = want.get((row * 8 + t // 8, col * 8 + t % 8), 0)
-            part = codes[t * len(SERVICES):(t + 1) * len(SERVICES)]
-            require(not any(bits >> s & 1 and code == SKIPPED for s, code in enumerate(part)),
-                    f'{pack_name(z, row, col)} lacks tiles that it should have')
+    for row, col, _, _ in unasked(progress, z, want):
+        raise Stop(f'{pack_name(z, row, col)} lacks tiles that it should have')
 
 
 def finished(z):
@@ -268,7 +301,7 @@ class Copy:
         the same ETag have the same tiles there, so one request answers for all of them.
         """
         tags = self.tags.setdefault((z, row >> 4, col >> 4), {})
-        answers = {}
+        answers, asked = {}, {}
 
         def ask(jobs):
             futures = {self.pool.submit(self.esri.get, s, z, row * 8 + t // 8, col * 8 + t % 8): (s, t)
@@ -281,7 +314,12 @@ class Copy:
                 else:
                     if tags.setdefault(s, tag) != tag:
                         raise Retry('Esri replaced a bundle during the copy')
-                require(answers.setdefault((tag, t), data) == data, 'Equal ETags with different tiles')
+                key = tag, t
+                asked[key] = s, t
+                if answers.get(key) is None:
+                    answers[key] = data   # a map wins from a 404
+                else:
+                    require(data in (None, answers[key]), 'Equal ETags with different tiles')
 
         # A missing tile has no ETag, so ask on until each service has shown one.
         for first, last in (0, 1), (1, 4), (4, 64):
@@ -297,6 +335,8 @@ class Copy:
                 elif random.random() < 0.002:
                     repeat.append((s, t))   # keep testing that equal ETags mean equal tiles
         ask(list(jobs.values()) + repeat)
+        # Esri sometimes answers 404 for a tile it has, so ask those again.
+        ask([asked[key] for key, data in answers.items() if data is None])
         found = {}
         for s, tiles in want.items():
             for t in tiles:
@@ -315,15 +355,7 @@ class Copy:
         codes = [SKIPPED] * (64 * len(SERVICES))
         images = {}   # original bytes to code, so identical images are stored once
         for (s, t), data in sorted(self.fetch(z, row, col, tiles).items(), key=lambda a: a[0]):
-            if data is None:
-                code = ABSENT
-            elif data in images:
-                code = images[data]
-            else:
-                code = BLANK.get(hashlib.sha256(data).hexdigest()[:16])
-                if code is None:
-                    code = images[data] = IMAGE + len(images)
-            codes[t * len(SERVICES) + s] = code
+            codes[t * len(SERVICES) + s] = code_for(data, images)
         name, info = pack_name(z, row, col), (0, None)
         if images:
             data = pack(codes, images)
@@ -466,8 +498,62 @@ def uncovered(index, z, tables):
                         yield item['series'], item['sheet'], SERVICES[s], z, row, col, code
 
 
+def repair(esri, bucket, progress, places):
+    """Ask Esri again for tiles that a pack lacks, and replace the packs of those that exist.
+
+    A place is [level, row, column, service], as --check writes them. Images keep their codes, new ones
+    follow after them. A map that turns up can make tiles below it wanted, so go down level by level.
+    """
+    lacking, replaced, stored = {}, [], bucket.list()
+    for z, row, col, service in places:
+        tile = row % 8 * 8 + col % 8, SERVICES.index(service)
+        lacking.setdefault(z, {}).setdefault((row >> 3, col >> 3), set()).add(tile)
+    with ThreadPoolExecutor(CONNECTIONS) as pool:
+        for z in LEVELS:
+            packs = lacking.get(z, {})
+            if lacking and z > min(lacking):   # also when an earlier run already replaced the pack above
+                for row, col, t, s in unasked(progress, z, wanted(progress, z)):
+                    packs.setdefault((row, col), set()).add((t, s))
+            for (row, col), tiles in sorted(packs.items()):
+                name, images = pack_name(z, row, col), {}
+                old, count, *recorded = progress.codes(z, row, col)
+                codes = array('H', old)
+                require(not count or name in stored, f'{name} is missing from the bucket')
+                if name in stored:
+                    # After a stop between upload and record, the pack in the bucket is the newer one. Without
+                    # what was added to it, it must still be the recorded pack, byte for byte.
+                    data = bucket.call('GET', name)[1]
+                    table, offsets = unpack(data)
+                    codes = array('H', table)
+                    images = {data[a:b]: IMAGE + i for i, (a, b) in enumerate(zip(offsets, offsets[1:]))}
+                    require(stored[name] == facts(data)
+                            and all(a == b or b in (ABSENT, SKIPPED) for a, b in zip(codes, old))
+                            and (not count or facts(pack(old, list(images)[:count])) == tuple(recorded)),
+                            f'{name} is not as recorded')
+                tiles = [(t, s) for t, s in sorted(tiles) if codes[t * len(SERVICES) + s] in (ABSENT, SKIPPED)]
+                answers = pool.map(lambda ts: esri.get(ts[1], z, row * 8 + ts[0] // 8, col * 8 + ts[0] % 8), tiles)
+                for (t, s), (_, data) in zip(tiles, answers):
+                    if is_map(data) or codes[t * len(SERVICES) + s] == SKIPPED:   # a blank tile is no map either
+                        codes[t * len(SERVICES) + s] = code_for(data, images)
+                if codes == old:
+                    continue
+                info = 0, None
+                if images:
+                    data = pack(codes, images)
+                    info = facts(data)
+                    if stored.get(name) != info:
+                        size = sum(size for size, _ in {**stored, name: info}.values())
+                        require(size <= STORAGE, 'This pack would exceed €6 per month')
+                        stored[name] = bucket.put(name, data)
+                    replaced.append(name)
+                progress.add(z, row, col, codes, len(images), info)
+                print(f'{name}: {len(images) - count} new images, {sum(a != b for a, b in zip(codes, old))} '
+                      f'tiles changed', flush=True)
+    print(f'{len(replaced)} packs replaced: {replaced}', flush=True)
+
+
 def check(esri, bucket, progress, samples=1000):
-    """Compare the whole archive with the lookup tables, and samples of it with Esri."""
+    """Compare the whole archive with the lookup tables. Ask Esri for every missing tile and for samples."""
     everything, objects = bucket.list(), progress.objects()   # also checks every storage class
     stored = {name: info for name, info in everything.items() if name.startswith(ROOT)}
     index = read_index(bucket, stored[ROOT + 'sheets.json'][0])
@@ -478,7 +564,7 @@ def check(esri, bucket, progress, samples=1000):
             'The bucket differs from the tables')
     print(f'{len(everything)} objects, {sum(size for size, _ in everything.values()) / GB:.2f} GB, all in one '
           f'data centre. Useless leftovers: {sorted(LEFTOVERS & stored.keys())}', flush=True)
-    counts, copied, skipped, gaps = [], [], [], []
+    counts, copied, skipped, gaps, lost = [], [], [], [], []
     for z in LEVELS:
         want = wanted(progress, z)
         verify(progress, z, want)
@@ -488,11 +574,14 @@ def check(esri, bucket, progress, samples=1000):
                 for low, high in ((Y0 - 903402, Y0 - 62693), (-285402 - X0, 555306 - X0)))
             if not want.get((row, col), 0) >> s & 1:
                 skipped.append((s, z, row, col))
-        total, tables = [Counter() for _ in SERVICES], {}
+        total, tables, absent = [Counter() for _ in SERVICES], {}, []
         for row, col, codes in progress.level(z):
             tables[row, col] = codes
             for i, code in enumerate(codes):
                 total[i % len(SERVICES)][min(code, IMAGE)] += 1
+                if code == ABSENT:
+                    t, s = divmod(i, len(SERVICES))
+                    absent.append((s, z, row * 8 + t // 8, col * 8 + t % 8))
             for i in random.sample(range(len(codes)), 40):
                 t, s = divmod(i, len(SERVICES))
                 place = s, z, row * 8 + t // 8, col * 8 + t % 8
@@ -502,7 +591,14 @@ def check(esri, bucket, progress, samples=1000):
                     skipped.append(place)
         gaps += uncovered(index, z, tables)
         counts.append([[c[code] for code in range(IMAGE + 1)] for c in total])
-        print(f'Level {z}: {sum(c[IMAGE] for c in total)} addresses with an image', flush=True)
+        # A 404 during the copy can be a hiccup. It is a gap only when Esri says so again, now.
+        with ThreadPoolExecutor(CONNECTIONS) as pool:
+            for i in range(0, len(absent), 20000):
+                part = absent[i:i + 20000]
+                lost += [[z, row, col, SERVICES[s]] for (s, z, row, col), (_, data)
+                         in zip(part, pool.map(lambda place: esri.get(*place), part)) if is_map(data)]
+        print(f'Level {z}: {sum(c[IMAGE] for c in total)} addresses with an image. Asked Esri again for all '
+              f'{len(absent)} missing tiles, {len(lost)} found up to this level', flush=True)
 
     def same(item):
         (s, z, row, col), image = item
@@ -511,8 +607,7 @@ def check(esri, bucket, progress, samples=1000):
         return bucket.read(name, offsets[image], offsets[image + 1] - 1) == esri.get(s, z, row, col)[1]
 
     def blank(place):
-        data = esri.get(*place)[1]
-        return data is None or hashlib.sha256(data).hexdigest()[:16] in BLANK
+        return not is_map(esri.get(*place)[1])
     with ThreadPoolExecutor(16) as pool:
         good = list(pool.map(same, random.sample(copied, min(samples, len(copied)))))
         places = random.sample(skipped, min(10 * samples, len(skipped)))
@@ -522,6 +617,10 @@ def check(esri, bucket, progress, samples=1000):
           f'{sum(empty)} of {len(empty)} checked skipped tiles are blank.', flush=True)
     print(f'{len(gaps)} times a sheet has no image at its middle, most often '
           f'{Counter(gap[:2] for gap in gaps).most_common(20)}', flush=True)
+    if lost:
+        progress.path.with_name('missing.json').write_bytes(encode(lost))
+        # First of all, because a missing tile can be the reason that maps below it were skipped.
+        raise Stop(f'Esri has {len(lost)} maps that the archive lacks. They are in missing.json, for --repair')
     require(all(good), 'A stored image differs from Esri')
     require(all(empty), f'Skipped maps at {[p for p, ok in zip(places, empty) if not ok][:20]}')
     bucket.put(ROOT + 'manifest.json', encode(dict(
@@ -532,6 +631,7 @@ def check(esri, bucket, progress, samples=1000):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='verify the finished copy')
+    parser.add_argument('--repair', metavar='FILE', help='ask Esri again for the tiles in this file')
     args = parser.parse_args()
     os.umask(0o077)
     folder = HOME / 'tijdreis'
@@ -539,7 +639,9 @@ def main():
     with (folder / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         esri, bucket, progress = Esri(), Bucket(), Progress(folder / 'progress.db')
-        if args.check:
+        if args.repair:
+            repair(esri, bucket, progress, json.loads(open(args.repair).read()))
+        elif args.check:
             check(esri, bucket, progress)
         else:
             Copy(esri, bucket, progress).run()
