@@ -12,7 +12,7 @@ export { expect }
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
 
 /** Plain static files, like the real site, and the bucket at another address. */
-class Site {
+export class Site {
   bucket = new FakeBucket()
   folder = mkdtempSync(join(tmpdir(), 'histokaart-'))
   url = ''
