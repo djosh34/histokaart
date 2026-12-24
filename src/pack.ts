@@ -6,6 +6,8 @@ export type Pack = {
   codes: Uint16Array
   /** Where each image starts in the object. One extra entry marks the end of the last. */
   offsets: Uint32Array
+  /** The tables were not on the phone before, so none of the images are. */
+  isNew?: boolean
 }
 
 /** The first year of each service in the archive. Four services cover several years. */

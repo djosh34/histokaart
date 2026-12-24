@@ -1,6 +1,6 @@
 import { columnAt, metresPerPixel, rowAt } from '../src/catalog.ts'
 import { App, expect, test } from './app.ts'
-import { colourOf, GAPS, SHEET, stripes } from './fake.ts'
+import { colourOf, EDITIONS, GAPS, SHEET, stripes } from './fake.ts'
 
 /** Metres that one screen pixel covers at the zoom the app starts with. */
 const SCALE = metresPerPixel(9)
@@ -181,6 +181,27 @@ test.describe('fingers', () => {
     await app.shows(1912, 9)
   })
 
+  test('a wheel over the tape and then over the map ends the roll after a tap', async ({ app }) => {
+    const year = await app.page.evaluate(async () => {
+      const wait = (time: number) => new Promise(done => setTimeout(done, time))
+      const wheel = (id: string, y: number, deltaY: number) => {
+        const init = { deltaY, clientX: 195, clientY: y, bubbles: true, cancelable: true }
+        document.getElementById(id)!.dispatchEvent(new WheelEvent('wheel', init))
+      }
+      const finger = { pointerId: 1, isPrimary: true, bubbles: true, clientX: 195 + 20 * 8, clientY: 800 }
+      document.getElementById('band')!.dispatchEvent(new PointerEvent('pointerdown', finger))
+      document.getElementById('stage')!.dispatchEvent(new PointerEvent('pointerup', finger))
+      await wait(80)
+      wheel('band', 800, 5)
+      await wait(40)
+      wheel('map', 300, 1)
+      await wait(400)
+      return Number(document.getElementById('tab')!.textContent)
+    })
+    expect(year).toBeLessThan(1920)
+    await app.shows(year, 9)
+  })
+
   for (const interrupt of ['a touch on the map', 'leaving the app'])
     test(`${interrupt} ends the roll after a tap on the tape`, async ({ app }) => {
       await app.finger(1, 'down', 195 + 20 * 8, YEAR_BAND)
@@ -233,21 +254,89 @@ test.describe('fingers', () => {
 })
 
 test.describe('images', () => {
-  test('a quick zoom out shows a coarser map while the new level loads, not an empty grid', async ({
+  test('never shows two maps next to each other, whatever someone does and however slow it is', async ({
     app,
     site,
   }) => {
-    site.bucket.onImage = () => new Promise(() => {})
-    for (let i = 0; i < 2; i++) {
-      await app.finger(1, 'down', 195, 122)
-      await app.finger(2, 'down', 195, 722)
-      await app.finger(1, 'move', 195, 322)
-      await app.finger(2, 'move', 195, 522)
-      await app.finger(1, 'up', 195, 322)
-      await app.finger(2, 'up', 195, 522)
+    test.slow()
+    let seed = 7
+    site.bucket.onImage = () => {
+      seed = (seed * 16_807) % 2_147_483_647
+      return new Promise(done => setTimeout(done, seed % 300))
     }
-    await app.shows(1900, 5)
-    await expect(app.page.locator('#note')).toContainText('laadt')
+    // Looks at 45 places on the screen in every frame, and keeps what differs from the frame before.
+    await app.page.evaluate(() => {
+      const canvas = document.querySelector('canvas')!
+      const small = Object.assign(document.createElement('canvas'), { width: 5, height: 9 })
+      const context = small.getContext('2d', { willReadFrequently: true })!
+      context.imageSmoothingEnabled = false
+      const frames: string[] = []
+      Object.assign(window, { frames })
+      const look = () => {
+        context.drawImage(canvas, 0, 0, 5, 9)
+        const { data } = context.getImageData(0, 0, 5, 9)
+        const colours = Array.from({ length: 45 }, (_, i) => data.slice(4 * i, 4 * i + 3).join())
+        const frame = [...new Set(colours)].join(' ')
+        if (frame !== frames.at(-1)) frames.push(frame)
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    for (let round = 0; round < 2; round++) {
+      await app.flick([350, 300], [60, 500])
+      await app.pinch(200, 60)
+      await app.page.waitForTimeout(1200)
+      await app.pinch(200, 60)
+      await app.flick([200, 200], [200, 600])
+      await app.chooseYear(1940)
+      await app.page.waitForTimeout(150)
+      await app.chooseYear(1970)
+      await app.pinch(60, 200)
+      await app.pinch(60, 200)
+      await app.page.waitForTimeout(1500)
+      await app.pinch(200, 60)
+      await app.page.waitForTimeout(1500)
+      await app.chooseYear(1900)
+      await app.page.waitForTimeout(1500)
+      await app.pinch(60, 200)
+    }
+    await app.shows(1900, 9)
+    const frames = await app.page.evaluate(() => (window as unknown as { frames: string[] }).frames)
+    const maps = new Set(
+      EDITIONS.flatMap(year => Array.from({ length: 12 }, (_, level) => colourOf(year, level).join())),
+    )
+    const shown = frames.map(frame => frame.split(' ').filter(colour => maps.has(colour)))
+    expect(new Set(shown.flat()).size, 'different maps came by').toBeGreaterThan(2)
+    expect(shown.filter(colours => colours.length > 1)).toEqual([])
+  })
+
+  test('a zoom out keeps the map until the next one is there', async ({ page, site }) => {
+    let isStuck = true
+    site.bucket.onImage = async ({ level }) => {
+      while (isStuck && level === 7) await new Promise(done => setTimeout(done, 50))
+    }
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 9)
+    await app.pinch(200, 50)
+    await expect(page.locator('#note')).toHaveText('kaart uit 1894, laadt…')
+    expect(await app.colourAt(195, 422)).toEqual(colourOf(1900, 9))
+    isStuck = false
+    await app.shows(1900, 7)
+  })
+
+  test('on a slow line a mostly empty screen gives way to a map that covers more', async ({ page, site }) => {
+    const below = Math.floor(rowAt(487_400, 6)) + 1
+    site.bucket.onImage = ({ level, row }) => {
+      if (level === 7 || level === 8 || (level === 6 && row === below)) return new Promise(() => {})
+    }
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.shows(1900, 9)
+    await app.pinch(200, 50)
+    await app.pinch(100, 50)
+    await expect.poll(() => app.colourAt(195, 422)).toEqual(colourOf(1900, 6))
+    await expect.poll(() => app.colourAt(3, 3)).toEqual(colourOf(1900, 6))
   })
 
   test('once the screen is done, the next steps come to the phone: along, in, out and other years', async ({
@@ -275,7 +364,7 @@ test.describe('images', () => {
   test('neighbouring images come together, in a few requests', async ({ site, page }) => {
     // The first screen. Preloading waits for the one image that does not come.
     site.bucket.onImage = ({ level }) => {
-      if (level === 5) return new Promise(() => {})
+      if (level === 8) return new Promise(() => {})
     }
     await page.goto(site.url)
     await new App(page).shows(1900, 9)
@@ -394,16 +483,69 @@ test.describe('images', () => {
     await app.shows(1900, 9)
   })
 
-  test('an image that never finishes decoding does not keep the others away', async ({ app, site }) => {
-    await app.idle(site.bucket)
-    await app.page.addInitScript(() => {
-      const decode = window.createImageBitmap
-      let count = 0
-      window.createImageBitmap = ((file: Blob) =>
-        count++ ? decode(file) : new Promise(() => {})) as typeof createImageBitmap
+  for (const from of ['the phone', 'the bucket'])
+    test(`an image from ${from} that never finishes decoding is tried again`, async ({ page, site }) => {
+      const app = new App(page)
+      if (from === 'the phone') {
+        await page.goto(site.url)
+        await app.shows(1900, 9)
+        await app.idle(site.bucket)
+      }
+      await page.addInitScript(() => {
+        const decode = window.createImageBitmap
+        let count = 0
+        window.createImageBitmap = ((file: Blob) =>
+          count++ ? decode(file) : new Promise(() => {})) as typeof createImageBitmap
+      })
+      await page.goto(site.url)
+      await app.shows(1900, 9)
     })
-    await app.page.reload()
-    await app.shows(1900, 9)
+
+  test('on a large screen the app comes to rest too', async ({ page, site }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => {
+      const decode = window.createImageBitmap
+      Object.assign(window, { decoded: 0 })
+      window.createImageBitmap = ((file: Blob) => {
+        ;(window as unknown as { decoded: number }).decoded++
+        return decode(file)
+      }) as typeof createImageBitmap
+      // The smallest tiles, so the largest number of them.
+      localStorage.setItem('histokaart', '{"year":1900,"x":121700,"y":487400,"zoom":9.25}')
+    })
+    await page.goto(site.url)
+    await new App(page).idle(site.bucket)
+    const decoded = () => page.evaluate(() => (window as unknown as { decoded: number }).decoded)
+    const before = await decoded()
+    await page.waitForTimeout(1000)
+    expect(await decoded()).toBe(before)
+  })
+
+  test('on a large screen one level out is ready in memory', async ({ page, site }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    await page.addInitScript(() => {
+      localStorage.setItem('histokaart', '{"year":1900,"x":121700,"y":487400,"zoom":9.25}')
+    })
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.idle(site.bucket)
+    // From here on neither the phone nor the bucket gives anything.
+    await page.evaluate(() => {
+      Cache.prototype.match = () => new Promise(() => {})
+      window.fetch = () => new Promise(() => {})
+    })
+    await app.finger(1, 'down', 960, 340)
+    await app.finger(2, 'down', 960, 740)
+    await app.finger(1, 'move', 960, 440)
+    await app.finger(2, 'move', 960, 640)
+    for (const [x, y] of [
+      [960, 540],
+      [3, 3],
+      [1915, 3],
+      [3, 1075],
+      [1915, 1075],
+    ] as const)
+      await expect.poll(() => app.colourAt(x, y), `colour at ${x},${y}`).toEqual(colourOf(1900, 9))
   })
 
   test('a storage that was slow once still shows its maps without a connection', async ({
@@ -499,20 +641,26 @@ test.describe('images', () => {
     for (const lines of colours) expect(lines).toBeGreaterThan(8)
   })
 
-  test('a gap stays a gap while the tiles next to it are on their way', async ({ page, site }) => {
+  test('a gap in the next map shows the grid, once that map is there', async ({ page, site }) => {
+    let isLate = true
     site.bucket.onPack = (level, pack) => (level === 10 ? stripes(level) : pack)
-    site.bucket.onImage = ({ level }) => {
-      if (level === 10) return new Promise(() => {})
+    site.bucket.onImage = async ({ level }) => {
+      while (isLate && level === 10) await new Promise(done => setTimeout(done, 50))
     }
     await page.goto(site.url)
     const app = new App(page)
     await app.shows(1900, 9)
     await app.pinch(50, 100)
-    // Tiles are 256 pixels high now, so one of these two is in a gap. The other shows the map from before the zoom.
-    const old = colourOf(1900, 9).join()
-    const shown = async () =>
-      [await app.colourAt(195, 330), await app.colourAt(195, 586)].filter(c => c.join() === old).length
-    await expect.poll(shown).toBe(1)
+    // Tiles are 256 pixels high now, so one of these two is in a gap.
+    const at = async (level: number) => {
+      const colours = [await app.colourAt(195, 330), await app.colourAt(195, 586)]
+      return colours.filter(colour => colour.join() === colourOf(1900, level).join()).length
+    }
+    await page.waitForTimeout(500)
+    expect(await at(9), 'the map before stays').toBe(2)
+    isLate = false
+    await expect.poll(() => at(10)).toBe(1)
+    expect(await at(9)).toBe(0)
   })
 
   test('a damaged image is fetched again, not kept', async ({ page, site }) => {
@@ -543,11 +691,11 @@ test.describe('images', () => {
     await page.goto(site.url)
     await new App(page).shows(1900, 6)
     await expect(page.locator('#series')).toHaveText('Topografische kaart 1:200.000')
-    const images = site.bucket.images().map(line => Number(line.split('/')[0]))
-    expect(new Set(images), 'the finest map, and level 5 for zooming out').toEqual(new Set([6, 5]))
+    const images = () => new Set(site.bucket.images().map(line => Number(line.split('/')[0])))
+    await expect.poll(images, 'the finest map, and those for zooming out').toEqual(new Set([6, 5, 4, 3]))
   })
 
-  test('in a half-copied level, copied places are sharp and the others show the sharpest lower level', async ({
+  test('at the edge of a half-copied level the whole screen shows the sharpest lower level', async ({
     page,
     site,
   }) => {
@@ -562,10 +710,8 @@ test.describe('images', () => {
       (level === 9 && !name.endsWith(right)) || level === 8 ? undefined : pack
     await page.goto(site.url)
     const app = new App(page)
-    for (const y of [200, 600]) {
-      await expect.poll(() => app.colourAt(215, y)).toEqual(colourOf(1900, 9))
-      await expect.poll(() => app.colourAt(175, y)).toEqual(colourOf(1900, 7))
-    }
+    // One map at a time: the level that covers the whole screen.
+    await app.shows(1900, 7)
 
     // The missing half is copied while the app is closed.
     await page.close()
@@ -579,35 +725,35 @@ test.describe('images', () => {
     await later.shows(1900, 9)
   })
 
-  test('a sharper lower level wins from the map before the zoom, also when a neighbour is stuck', async ({
-    page,
+  test('an image that fails leaves a gap in the new map, not a piece of the old one', async ({
+    app,
     site,
   }) => {
-    site.bucket.onPack = (level, pack) => (level === 9 ? undefined : pack)
-    await page.addInitScript(() => {
-      const view = { year: 1900, x: 121_700, y: 487_400, zoom: 5 }
-      localStorage.setItem('histokaart', JSON.stringify(view))
-    })
-    await page.goto(site.url)
-    const app = new App(page)
-    await app.shows(1900, 5)
-    // The rows below the middle are in another pack, so their images come with another request.
-    const middle = Math.floor(rowAt(487_400, 8) / 8)
-    site.bucket.onImage = ({ level, row }) => {
-      if (level === 8 && row >> 3 !== middle) return new Promise(() => {})
+    await app.idle(site.bucket)
+    const middle = Math.floor(rowAt(487_400, 9))
+    site.bucket.onImage = ({ edition, row }) => {
+      if (edition === 1961 && row === middle) throw new Error('refused by the test')
     }
-    for (let i = 0; i < 2; i++) {
-      await app.finger(1, 'down', 195, 372)
-      await app.finger(2, 'down', 195, 472)
-      await app.finger(1, 'move', 195, 222)
-      await app.finger(2, 'move', 195, 622)
-      await app.finger(1, 'up', 195, 222)
-      await app.finger(2, 'up', 195, 622)
-    }
-    await expect.poll(() => app.colourAt(195, 422)).toEqual(colourOf(1900, 8))
+    await app.chooseYear(1970)
+    await expect.poll(() => app.colourAt(3, 3)).toEqual(colourOf(1970, 9))
+    const colour = await app.colourAt(195, 422)
+    expect(colour).not.toEqual(colourOf(1900, 9))
+    expect(colour).not.toEqual(colourOf(1970, 9))
+    site.bucket.onImage = () => {}
+    await app.shows(1970, 9)
   })
 
-  test('while a year loads, the label names a map that can come, not one from a missing level', async ({
+  test('the label keeps its name where nothing has arrived yet', async ({ app, site }) => {
+    await app.idle(site.bucket)
+    site.bucket.onImage = () => new Promise(() => {})
+    // To a pack of which nothing was asked for yet, on the same sheet.
+    for (let i = 0; i < 7; i++) await app.drag([380, 300], [10, 300])
+    await expect(app.page.locator('#note')).toHaveText('kaart uit 1894, laadt…')
+    await expect(app.page.locator('#series')).toHaveText('Bonnebladen')
+    for (const x of [3, 195, 385]) expect(await app.colourAt(x, 300)).not.toEqual(colourOf(1900, 9))
+  })
+
+  test('while a year loads, the label names the map on screen and says what is coming', async ({
     page,
     site,
   }) => {
@@ -618,10 +764,10 @@ test.describe('images', () => {
     await page.goto(site.url)
     const app = new App(page)
     await app.shows(1900, 8)
-    // One key press. On the way to 1903 the year 1901 can show, because it has the images of 1900.
+    const series = await page.locator('#series').textContent()
     await app.chooseYear(1910)
-    await expect(page.locator('#note')).toHaveText('1910 laadt, nog 1900')
-    await expect(page.locator('#series')).not.toHaveText('Bonnebladen')
+    await expect(page.locator('#note')).toHaveText('1910 laadt…')
+    await expect(page.locator('#series')).toHaveText(series!)
   })
 
   test('a place that is copied later appears when the app comes back to the front', async ({
@@ -655,16 +801,18 @@ test.describe('images', () => {
     await site.start()
   })
 
-  test('a new year shows as it arrives, next to the old one', async ({ app, site }) => {
-    // The top and the bottom of the screen lie in two packs. The bottom never arrives.
+  test('a new year waits until it covers the screen', async ({ app, site }) => {
+    // The top and the bottom of the screen lie in two packs. The bottom comes late.
+    let isLate = true
     const edge = Math.ceil(rowAt(487_400, 9) / 8)
-    site.bucket.onImage = ({ edition, row }) => {
-      if (edition === 1937 && row >> 3 === edge) return new Promise(() => {})
+    site.bucket.onImage = async ({ edition, row }) => {
+      while (isLate && edition === 1937 && row >> 3 === edge) await new Promise(done => setTimeout(done, 50))
     }
     await app.chooseYear(1940)
-    await expect.poll(() => app.colourAt(3, 3), { timeout: 2000 }).toEqual(colourOf(1940, 9))
-    expect(await app.colourAt(3, 838)).not.toEqual(colourOf(1940, 9))
-    await expect(app.page.locator('#note'), 'the rest is still on its way').toHaveText('1940 laadt…')
+    await expect(app.page.locator('#note')).toHaveText('kaart uit 1894, 1940 laadt…')
+    await app.shows(1900, 9)
+    isLate = false
+    await app.shows(1940, 9)
   })
 
   test('a slow year never swaps the map for an empty grid, however long the app was idle', async ({
@@ -725,7 +873,7 @@ test.describe('images', () => {
     await site.stop()
     site.bucket.onImage = () => {}
     await app.chooseYear(1940)
-    await expect(app.page.locator('#note')).toHaveText('geen verbinding, nog 1900')
+    await expect(app.page.locator('#note')).toHaveText('kaart uit 1894, geen verbinding')
     await app.shows(1900, 9)
     await site.start()
     await app.page.evaluate(() => dispatchEvent(new Event('online')))
