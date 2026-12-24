@@ -725,6 +725,20 @@ test.describe('images', () => {
     await later.shows(1900, 9)
   })
 
+  test('a new map that mostly fails does not replace the one on screen', async ({ app, site }) => {
+    await app.idle(site.bucket)
+    const middle = Math.floor(rowAt(487_400, 9))
+    site.bucket.onImage = ({ edition, row }) => {
+      if (edition === 1961 && row !== middle) throw new Error('refused by the test')
+    }
+    await app.chooseYear(1970)
+    await expect(app.page.locator('#note')).toHaveText('kaart uit 1894, geen verbinding')
+    await app.page.waitForTimeout(1000)
+    await app.shows(1900, 9)
+    site.bucket.onImage = () => {}
+    await app.shows(1970, 9)
+  })
+
   test('an image that fails leaves a gap in the new map, not a piece of the old one', async ({
     app,
     site,

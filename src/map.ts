@@ -261,10 +261,12 @@ export function mountMap(
       goalSince = now
     }
     const isLoading = states.has('loading')
-    const isLost = isUnusable(states)
+    const kept = shown && !tooFine(shown) ? coverage(shown) : 0
+    // Without a connection a few pieces from the phone do not replace a map that covers more.
+    const isScrap = !isLoading && states.has('failed') && coverage(wanted) < Math.min(kept, 0.5)
+    const isLost = isScrap || isUnusable(states)
     const isPassing = coming !== undefined && coming !== state.year
     if (!isSame(wanted, shown)) {
-      const kept = shown && !tooFine(shown) ? coverage(shown) : 0
       // Soon the map on screen may no longer cover it. The fade has to be over by then.
       const isShort = kept < 1 || coverage(shown!, state.zoom - MARGIN) < 1
       const rested = now - goalSince
