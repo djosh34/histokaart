@@ -153,6 +153,10 @@ def pack(codes, images):
                      struct.pack(f'<{len(offsets)}I', *offsets), *images])
 
 
+def is_map(data):
+    return data is not None and hashlib.sha256(data).hexdigest()[:16] not in BLANK
+
+
 def code_for(data, images):
     """The code of a tile. A new image goes to the end of the pack's images, bytes to code."""
     if data is None:
@@ -331,8 +335,8 @@ class Copy:
                 elif random.random() < 0.002:
                     repeat.append((s, t))   # keep testing that equal ETags mean equal tiles
         ask(list(jobs.values()) + repeat)
-        if any(answers.values()):   # Esri sometimes answers 404 for a tile it has, so ask those again
-            ask([asked[key] for key, data in answers.items() if data is None])
+        # Esri sometimes answers 404 for a tile it has, so ask those again.
+        ask([asked[key] for key, data in answers.items() if data is None])
         found = {}
         for s, tiles in want.items():
             for t in tiles:
@@ -527,7 +531,8 @@ def repair(esri, bucket, progress, places):
                 tiles = [(t, s) for t, s in sorted(tiles) if codes[t * len(SERVICES) + s] in (ABSENT, SKIPPED)]
                 answers = pool.map(lambda ts: esri.get(ts[1], z, row * 8 + ts[0] // 8, col * 8 + ts[0] % 8), tiles)
                 for (t, s), (_, data) in zip(tiles, answers):
-                    codes[t * len(SERVICES) + s] = code_for(data, images)
+                    if is_map(data) or codes[t * len(SERVICES) + s] == SKIPPED:   # a blank tile is no map either
+                        codes[t * len(SERVICES) + s] = code_for(data, images)
                 if codes == old:
                     continue
                 info = 0, None
@@ -589,7 +594,7 @@ def check(esri, bucket, progress, samples=1000):
             for i in range(0, len(absent), 20000):
                 part = absent[i:i + 20000]
                 lost += [[z, row, col, SERVICES[s]] for (s, z, row, col), (_, data)
-                         in zip(part, pool.map(lambda place: esri.get(*place), part)) if data is not None]
+                         in zip(part, pool.map(lambda place: esri.get(*place), part)) if is_map(data)]
         print(f'Level {z}: {sum(c[IMAGE] for c in total)} addresses with an image. Asked Esri again for all '
               f'{len(absent)} missing tiles, {len(lost)} found up to this level', flush=True)
 
@@ -600,8 +605,7 @@ def check(esri, bucket, progress, samples=1000):
         return bucket.read(name, offsets[image], offsets[image + 1] - 1) == esri.get(s, z, row, col)[1]
 
     def blank(place):
-        data = esri.get(*place)[1]
-        return data is None or hashlib.sha256(data).hexdigest()[:16] in BLANK
+        return not is_map(esri.get(*place)[1])
     with ThreadPoolExecutor(16) as pool:
         good = list(pool.map(same, random.sample(copied, min(samples, len(copied)))))
         places = random.sample(skipped, min(10 * samples, len(skipped)))
@@ -614,7 +618,7 @@ def check(esri, bucket, progress, samples=1000):
     if lost:
         progress.path.with_name('missing.json').write_bytes(encode(lost))
         # First of all, because a missing tile can be the reason that maps below it were skipped.
-        raise Stop(f'Esri has {len(lost)} tiles that the archive lacks. They are in missing.json, for --repair')
+        raise Stop(f'Esri has {len(lost)} maps that the archive lacks. They are in missing.json, for --repair')
     require(all(good), 'A stored image differs from Esri')
     require(all(empty), f'Skipped maps at {[p for p, ok in zip(places, empty) if not ok][:20]}')
     bucket.put(ROOT + 'manifest.json', encode(dict(

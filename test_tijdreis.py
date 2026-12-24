@@ -127,6 +127,21 @@ class Copy(unittest.TestCase):
         for s in range(2):
             self.assertEqual(self.lookup(s, 2, 145, 146), self.esri.tile(0, *place[1:]))
 
+    def test_a_lone_map_is_asked_again(self):
+        lone = lambda s, z, r, c: b'\xff\xd8lone' if (s, z, r, c) == (2, 0, 36, 36) else None
+        self.esri.hiccups[2, 0, 36, 36] = 1
+        with patch.object(self.esri, 'tile', lone):
+            self.run_copy()
+        self.assertEqual(self.lookup(2, 0, 36, 36), b'\xff\xd8lone')
+
+    def test_a_blank_tile_instead_of_a_404_changes_nothing(self):
+        self.run_copy()
+        files, tile = dict(self.bucket.files), self.esri.tile
+        with patch.object(self.esri, 'tile', lambda *p: tile(*p) or CLEAR):
+            t.repair(self.esri, self.bucket, self.progress, [[0, 38, 36, '1815'], [2, 145, 146, '1818']])
+            self.assertEqual(self.bucket.files, files)
+            t.check(self.esri, self.bucket, self.progress, samples=5)
+
     def lose(self, *places):
         """Copy with a 404 that lasts for the whole copy, as if Esri had a longer hiccup."""
         for place in places:

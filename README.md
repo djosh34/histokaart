@@ -70,7 +70,7 @@ Three rules keep the number of requests down:
 - A tile is requested when the tile above it, or one of that tile's neighbours, holds a map. Up to level 9 a map in any year counts for all years. From there on, a map two levels up counts too. The others get code 1.
 - Identical images in a pack are stored once. The two blank tiles are not stored at all.
 
-Esri sometimes answers 404 for a tile it has. The copier asks again for every missing tile in a pack with maps. The check below asks once more, later.
+Esri sometimes answers 404 for a tile it has. The copier asks twice before it records a tile as missing. The check below asks once more, later.
 
 #### Storage
 
@@ -111,7 +111,7 @@ sudo systemd-run --collect --unit=histokaart-tijdreis --uid="$(id -un)" -p Worki
 
 The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or Scaleway does not answer, or when Esri replaces a bundle during the copy. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Reading it makes the copier wait, and after ten minutes stop, so read a copy instead. Add `--check` when the copy is complete. It compares the bucket with the tables, checks the storage class of every object, asks Esri again for every tile with code 0, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest. That takes about half an hour.
 
-If Esri has tiles that the archive lacks, the check fails and writes them to `missing.json` next to `progress.db`. Run `tijdreis.py --repair <that file>` in the same way. It asks Esri again, replaces only the packs concerned and prints the name of each. After a stop, run it again with the same file. Then run `--check` again.
+If Esri has maps that the archive lacks, the check fails and writes them to `missing.json` next to `progress.db`. Run `tijdreis.py --repair <that file>` in the same way. It asks Esri again, replaces only the packs concerned and prints the name of each. After a stop, run it again with the same file. Then run `--check` again.
 
 Images keep their codes in a replaced pack, but every new image moves all of them by 4 bytes. A phone that kept the old table would cut the images wrong. So after the repair, not before, release the app with a higher number in `NAME` in `src/store.ts`. Then phones start with an empty store.
 
