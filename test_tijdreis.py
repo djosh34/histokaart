@@ -1,0 +1,324 @@
+from collections import Counter
+import hashlib
+from pathlib import Path
+import sqlite3
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+import tijdreis as t
+
+WHITE, CLEAR = b'\xff\xd8white', b'\x89Pclear'
+BLANK = {hashlib.sha256(CLEAR).hexdigest()[:16]: 2, hashlib.sha256(WHITE).hexdigest()[:16]: 3}
+
+
+class Esri:
+    """Services 0 and 1 share a bundle, 2 differs, 3 has no tiles. The map is one level 0 tile."""
+
+    def __init__(self):
+        self.pace = t.Pace()
+        self.stopped = None
+        self.asked = Counter()
+
+    def tile(self, s, z, row, col):
+        if s == 3 or row >> z == 38:
+            return None
+        if (row >> z, col >> z) != (36, 36):
+            return CLEAR if col >> z < 36 else WHITE
+        return b'\xff\xd8%d %d %d %d' % (s // 2, z, row, col)
+
+    def get(self, *place):
+        self.asked[place] += 1
+        data = self.tile(*place)
+        return None if data is None else f'tag {place[0] // 2}', data
+
+
+class Bucket:
+    def __init__(self):
+        self.files, self.fail, self.levels = dict.fromkeys(t.LEFTOVERS, b'x'), 0, []
+
+    def list(self, prefix=''):
+        return {k: (len(v), hashlib.md5(v).hexdigest()) for k, v in self.files.items()
+                if k.startswith(prefix)}
+
+    def put(self, name, data, **headers):
+        if self.fail:
+            self.fail -= 1
+            raise t.Stop('Bucket down')
+        if name == t.COMPLETE:
+            self.levels.append(data)
+            self.files[name] = data
+        assert self.files.setdefault(name, data) == data
+        return len(data), hashlib.md5(data).hexdigest()
+
+    def read(self, name, first, last):
+        return self.files[name][first:last + 1]
+
+
+class Copy(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / 'progress.db'
+        ring = [[x, y] for x, y in [(0, 400000), (0, 500000), (100000, 500000), (100000, 400000), (0, 400000)]]
+        index = [dict(series='Test', sheet='1', zoom=[0, 1], rings=[ring], **{'from': 1815, 'through': 1816})]
+        for name, value in dict(SERVICES=['1815', '1816', '1817', '1818'], LEVELS=range(3), SPEEDS=(10**6,),
+                                BLANK=BLANK, sheets=lambda: index).items():
+            change = patch.object(t, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+        self.esri, self.bucket = Esri(), Bucket()
+
+    def run_copy(self):
+        self.progress = t.Progress(self.path)
+        t.Copy(self.esri, self.bucket, self.progress).run()
+
+    def lookup(self, s, z, row, col):
+        data = self.bucket.files[t.pack_name(z, row >> 3, col >> 3)]
+        codes, offsets = t.unpack(data)
+        code = codes[(row % 8 * 8 + col % 8) * 4 + s]
+        return data[offsets[code - 4]:offsets[code - 3]] if code >= 4 else code
+
+    def test_every_map_tile_resolves_to_its_original(self):
+        self.run_copy()
+        for z in range(3):
+            for row in range(36 << z, 37 << z):
+                for col in range(36 << z, 37 << z):
+                    for s in range(3):
+                        self.assertEqual(self.lookup(s, z, row, col), self.esri.tile(s, z, row, col))
+                    self.assertEqual(self.lookup(3, z, row, col), 0)
+        self.assertEqual([self.lookup(0, 0, 36, c) for c in (35, 37)], [2, 3])
+        self.assertEqual(self.lookup(0, 0, 38, 36), 0)
+        t.check(self.esri, self.bucket, self.progress, samples=50)
+        self.assertIn('tiles/v1/manifest.json', self.bucket.files)
+
+    def test_missing_level_does_not_hide_deeper_maps(self):
+        tile = self.esri.tile
+        for shared, hole, lacking in (2, 0, {2}), (0, 1, {2}), (2, 1, {0, 1, 2}):
+            self.path = self.path.with_name(f'{shared}-{hole}.db')
+            self.bucket = Bucket()
+            blank = lambda s, z, *p: CLEAR if z == hole and s in lacking else tile(s, z, *p)
+            with patch.object(t, 'SHARED_LEVELS', shared), patch.object(self.esri, 'tile', blank):
+                self.run_copy()
+            self.assertEqual(self.lookup(2, 2, 146, 146), tile(2, 2, 146, 146))
+
+    def test_check_finds_packs_copied_under_a_narrower_rule(self):
+        with patch.object(t, 'SHARED_LEVELS', 0):
+            self.run_copy()
+        with self.assertRaisesRegex(t.Stop, 'lacks tiles'):
+            t.check(self.esri, self.bucket, self.progress, samples=5)
+        self.bucket.levels.clear()
+        with self.assertRaisesRegex(t.Stop, 'lacks tiles'):
+            self.run_copy()
+        self.assertEqual(self.bucket.levels, [])   # the app must not see such a level as finished
+
+    def test_services_without_a_map_are_skipped(self):
+        with patch.object(t, 'SHARED_LEVELS', 0):
+            self.run_copy()
+        self.assertEqual(self.lookup(3, 2, 146, 146), 1)
+        self.assertFalse(any(p[0] == 3 and p[1] > 0 for p in self.esri.asked))
+
+    def test_identical_images_are_requested_and_stored_once(self):
+        with patch.object(t.random, 'random', return_value=1):
+            self.run_copy()
+        data = self.bucket.files[t.pack_name(2, 18, 18)]
+        self.assertEqual(data.count(b'\xff\xd80 2 144 144'), 1)
+        both = [p for p in self.esri.asked if p[0] == 0 and (1, *p[1:]) in self.esri.asked and p[1] == 2]
+        self.assertLessEqual(len(both), 9)   # only the first request per pack, to learn the ETag
+        self.assertEqual(max(self.esri.asked.values()), 1)
+
+    def test_a_reader_of_the_progress_file_does_not_stop_the_copy(self):
+        self.run_copy()
+        self.assertEqual(self.progress.db.execute('PRAGMA busy_timeout').fetchone(), (600000,))
+        reader = sqlite3.connect(self.path, check_same_thread=False)
+        reader.execute('BEGIN')
+        reader.execute('SELECT * FROM packs').fetchone()
+        release = threading.Timer(0.3, reader.rollback)
+        release.start()
+        self.progress.add(9, 0, 0, [0], 0, (0, None))
+        release.join()
+        reader.close()
+        self.assertIn((0, 0), self.progress.done(9))
+
+    def test_restart_continues_after_failed_upload(self):
+        t.put_sheets(self.bucket, {})
+        self.bucket.fail = 1
+        with self.assertRaisesRegex(t.Stop, 'Bucket down'):
+            self.run_copy()
+        self.esri.stopped = None
+        self.run_copy()
+        self.assertEqual(self.bucket.levels[-1], b'{"levels":[0,1,2]}')
+        packs = len(self.bucket.files)
+        self.esri.asked.clear()
+        self.run_copy()
+        self.assertEqual((len(self.bucket.files), len(self.esri.asked)), (packs, 0))
+        del self.bucket.files[t.pack_name(2, 18, 18)]
+        with self.assertRaisesRegex(t.Stop, 'missing or changed'):
+            self.run_copy()
+
+    def test_pack_from_just_before_a_stop_never_changes(self):
+        with patch.object(t.Progress, 'add', side_effect=t.Stop('power cut')), self.assertRaisesRegex(t.Stop, 'cut'):
+            self.run_copy()
+        self.esri.stopped = None
+        name = t.pack_name(0, 4, 4)
+        stored = self.bucket.files[name]
+        self.run_copy()
+        self.assertIs(self.bucket.files[name], stored)
+        with patch.object(t.Progress, 'objects', return_value={}):
+            t.Copy(self.esri, self.bucket, t.Progress(self.path.with_name('new.db'))).run()
+            self.bucket.files[name] = b'other'
+            for esri_now in self.esri.tile, lambda *p: CLEAR:   # another pack, or no map at all
+                self.esri.stopped = None
+                with patch.object(self.esri, 'tile', esri_now), self.assertRaisesRegex(t.Stop, 'other content'):
+                    t.Copy(self.esri, self.bucket, t.Progress(self.path.with_name('newer.db'))).run()
+
+    def test_check_compares_the_small_files_too(self):
+        self.run_copy()
+        for name in self.bucket.files:
+            if 'sheets/' in name or name == t.COMPLETE:
+                with patch.dict(self.bucket.files, {name: b'damaged'}), self.assertRaisesRegex(t.Stop, 'differs'):
+                    t.check(self.esri, self.bucket, self.progress, samples=5)
+        for name in t.LEFTOVERS:
+            del self.bucket.files[name]
+        t.check(self.esri, self.bucket, self.progress, samples=5)
+
+    def test_wrong_etag_group_stops(self):
+        with patch.object(t.random, 'random', return_value=0), \
+                patch.object(self.esri, 'tile', lambda *p: b'\xff\xd8%d %d %d %d' % p):
+            with self.assertRaisesRegex(t.Stop, 'Equal ETags'):
+                self.run_copy()
+
+    def test_budget(self):
+        with patch.object(t, 'STORAGE', 100), self.assertRaisesRegex(t.Stop, '€6'):
+            self.run_copy()
+
+    def test_check_finds_a_skipped_map(self):
+        tile = self.esri.tile
+        with patch.object(t, 'SHARED_LEVELS', 0):
+            self.run_copy()
+            with patch.object(self.esri, 'tile', lambda s, *p: b'\xff\xd8map' if s == 3 else tile(s, *p)), \
+                    self.assertRaisesRegex(t.Stop, 'Skipped maps'):
+                t.check(self.esri, self.bucket, self.progress, samples=50)
+        self.assertNotIn('tiles/v1/manifest.json', self.bucket.files)
+
+    def test_check_finds_a_changed_image(self):
+        self.run_copy()
+        with patch.object(self.esri, 'tile', lambda *p: b'\xff\xd8map'), \
+                self.assertRaisesRegex(t.Stop, 'differs'):
+            t.check(self.esri, self.bucket, self.progress, samples=50)
+
+
+class Sheets(unittest.TestCase):
+    def test_no_layer_belongs_to_two_series(self):
+        for layer in 'top25_1935tm1980', 'top250', 'top200', 'top50_2015totheden', 'tmk50vanaf1851':
+            self.assertEqual(sum(layer.startswith(prefix) for prefix, _, _ in t.SERIES), 1, layer)
+
+    def test_squares_hold_every_sheet_that_touches_them(self):
+        def item(name, x, y, size):
+            return dict(sheet=name, rings=[[[x, y], [x, y + size], [x + size, y + size], [x + size, y], [x, y]]])
+        small, large = item('small', 121000, 487000, 1000), item('large', 100000, 460000, 60000)
+        cut = {name: t.json.loads(t.gzip.decompress(data))['sheets']
+               for name, data in t.squares([small, large]).items()}
+        size = t.SIZE0 / 2 ** 5
+        home = f'tiles/v1/sheets/{int((t.Y0 - 487400) // size)}-{int((121700 - t.X0) // size)}.json'
+        self.assertEqual([s['sheet'] for s in cut[home]], ['small', 'large'])
+        self.assertTrue(all(large in items for items in cut.values()))
+        self.assertEqual(sum(small in items for items in cut.values()), 1)
+
+    def test_editions_and_years(self):
+        ring = [[0, 0], [0, 10], [10, 10], [10, 0], [0, 0]]
+        shown = dict(kaartserie_naam='Bonnebladen', identificatie='b348', naam='AMSTERDAM II',
+                     beschikbare_uitgaven='1902, 1894', F1893='', F1894='x', F1895='x')
+        got = t.sheet(dict(attributes=shown, geometry=dict(rings=[ring])), [9, 11])
+        self.assertEqual((got['editions'], got['from'], got['through']), ([1894, 1902], 1894, 1895))
+        self.assertIsNone(t.sheet(dict(attributes=dict(shown, F1894='', F1895=None)), [9, 11]))
+        x, y = t.inside([ring])
+        self.assertTrue(0 < x < 10 and 0 < y < 10)
+
+
+class Reply:
+    def __init__(self, status, data=b'', **headers):
+        self.status, self.data, self.headers = status, data, headers
+
+    def read(self):
+        return self.data
+
+    def getheader(self, name):
+        return self.headers.get(name.replace('-', ''))
+
+
+class Clock:
+    now = 1000
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class Requests(unittest.TestCase):
+    def ask(self, *replies):
+        self.esri, self.clock = t.Esri(), Clock()
+        with patch.object(t.http.client, 'HTTPSConnection') as connection, \
+                patch.object(t, 'time', self.clock):
+            connection.return_value.getresponse.side_effect = replies
+            return self.esri.get(0, 1, 2, 3)
+
+    def test_throttle_slows_down_then_succeeds(self):
+        reply = self.ask(Reply(429, RetryAfter='7'), OSError(), Reply(200, b'{"error":1}'),
+                         Reply(200, WHITE, ETag='tag'))
+        self.assertEqual(reply, ('tag', WHITE))
+        self.assertLess(self.esri.pace.rate, 600)
+        self.assertEqual(self.esri.pace.speeds, [300, 600])
+        self.assertGreaterEqual(self.clock.now, 1007)
+
+    def test_a_failed_tile_does_not_lower_the_maximum(self):
+        self.ask(Reply(500), Reply(200, WHITE, ETag='tag'))
+        self.assertEqual(self.esri.pace.rate, 500.005)
+        self.assertEqual(self.esri.pace.speeds, [300, 600, 1000])
+        self.ask(Reply(502), Reply(429), Reply(200, WHITE, ETag='tag'))   # the throttle still counts
+        self.assertEqual(self.esri.pace.speeds, [300, 600])
+
+    def test_a_throttle_lowers_the_maximum(self):
+        pace, clock = t.Pace(), Clock()
+        with patch.object(t, 'time', clock):
+            for maximum in 600, 300, 300:
+                clock.sleep(60)
+                pace.slower(1)
+                pace.slower(1)   # the same burst counts once
+                for _ in range(200000):
+                    pace.wait()
+                self.assertEqual(pace.rate, maximum)
+
+    def test_pause_holds_requests_that_already_wait(self):
+        pace, clock = t.Pace(), Clock()
+        sleep, pauses = clock.sleep, [7]
+
+        def throttled_meanwhile(seconds):
+            sleep(seconds)
+            if pauses:
+                pace.slower(pauses.pop())
+        with patch.object(t, 'time', clock), patch.object(clock, 'sleep', throttled_meanwhile):
+            pace.wait()
+        self.assertGreaterEqual(clock.now, 1007)
+
+    def test_missing_tile(self):
+        self.assertEqual(self.ask(Reply(404)), (None, None))
+
+    def test_refusal_stops_all_requests(self):
+        with self.assertRaisesRegex(t.Stop, 'refuses'):
+            self.ask(Reply(403))
+        with self.assertRaisesRegex(t.Stop, 'refuses') as queued:
+            self.esri.get(0, 1, 2, 3)
+        self.assertNotIsInstance(queued.exception, t.Retry)
+        self.assertEqual(self.esri.pace.requests, 1)
+
+    def test_no_answer_may_be_retried(self):
+        with self.assertRaises(t.Retry):
+            self.ask(*[Reply(503)] * 12)
+
+
+if __name__ == '__main__':
+    unittest.main()
