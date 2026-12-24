@@ -73,7 +73,7 @@ test.describe('opening', () => {
     site,
   }) => {
     // Before the app starts, the phone has two packs that say that there is no map.
-    const other = `11/${Math.floor(rowAt(455_413, 11) / 8)}-${Math.floor(columnAt(223_580, 11) / 8) - 1}`
+    const other = `11/${Math.floor(rowAt(455_413, 11) / 8)}-${Math.floor(columnAt(223_580, 11) / 8) + 1}`
     await page.addInitScript(
       ([other]) => {
         localStorage.setItem('histokaart', '{"year":1932,"x":223580,"y":455413,"zoom":11}')
@@ -89,7 +89,8 @@ test.describe('opening', () => {
     await page.goto(site.url)
     const app = new App(page)
     await expect.poll(() => app.colourAt(195, 422)).toEqual(colourOf(1932, 11))
-    await expect.poll(() => site.bucket.log).toContain('11/9429-9454 tables')
+    await app.idle(site.bucket)
+    expect(site.bucket.log).toContain('11/9429-9454 tables')
     expect(site.bucket.log).not.toContain(`${other} tables`)
   })
 
