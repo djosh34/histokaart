@@ -81,9 +81,9 @@ export function mountMap(
   let shown: Layer | undefined
   /** The map to show, and since when that is the choice. */
   let goal: Layer | undefined
+  let goalSince = 0
   /** Whether the label names the map on screen already. */
   let isNamed = false
-  let goalSince = 0
   /** What the last request was for. */
   let fetched: Layer | undefined
   /** The year that the tape is rolling to. The ones it passes are not fetched or shown. */
@@ -162,23 +162,27 @@ export function mountMap(
   }
 
   /**
-   * The levels to ask for in the chosen year, finest first. The last one is the map to show. A coarser level takes over
-   * as a whole where the archive has no copy yet, or where nothing can be fetched.
+   * The levels to ask for in a year, finest first, and how far the last one is: the map to show. A coarser level takes
+   * over as a whole where the archive has no copy yet, or where nothing can be fetched.
    */
-  function levels(year: number): number[] {
-    const list = [levelFor(state.zoom)]
-    for (let level = list[0]!; level > 0 && isUnusable({ year, level }); list.push(level)) level--
-    return list
+  function choose(year: number) {
+    const levels = [levelFor(state.zoom)]
+    let states = statesOf({ year, level: levels[0]! })
+    let hasFailed = states.has('failed')
+    while (levels.at(-1)! > 0 && isUnusable(states)) {
+      levels.push(levels.at(-1)! - 1)
+      states = statesOf({ year, level: levels.at(-1)! })
+      hasFailed ||= states.has('failed')
+    }
+    return { levels, map: { year, level: levels.at(-1)! }, states, hasFailed }
   }
 
   function statesOf({ year, level }: Layer): Set<Found['state']> {
     return new Set(cells(year, state.zoom, level).map(place => tiles.find(place).state))
   }
 
-  function isUnusable(layer: Layer): boolean {
-    const states = statesOf(layer)
-    return states.has('absent') || (states.has('failed') && !states.has('ready') && !states.has('loading'))
-  }
+  const isUnusable = (states: Set<Found['state']>) =>
+    states.has('absent') || (states.has('failed') && !states.has('ready') && !states.has('loading'))
 
   function fetchNow() {
     clearTimeout(fetching)
@@ -186,9 +190,9 @@ export function mountMap(
     fetchedAt = performance.now()
     const { zoom } = state
     const year = coming ?? state.year
-    const wanted = levels(year)
-    const level = wanted.at(-1)!
-    fetched = { year, level }
+    const { levels, map } = choose(year)
+    const { level } = map
+    fetched = map
     const next = ahead()
     const between = { x: (state.x + next.x) / 2, y: (state.y + next.y) / 2 }
     const out = Array.from({ length: Math.min(OUT, level) }, (_, i) =>
@@ -196,7 +200,7 @@ export function mountMap(
     )
     tiles.want(
       // What comes on screen goes first. What is there now may be gone when it arrives.
-      [between, next, state].flatMap(at => wanted.flatMap(level => cells(year, zoom, level, 0, at))),
+      [between, next, state].flatMap(at => levels.flatMap(level => cells(year, zoom, level, 0, at))),
       [...cells(year, zoom, level, EDGE.ready, next), ...out.flat()],
       nextViews(year, level),
       next.x,
@@ -224,7 +228,9 @@ export function mountMap(
 
   /** The year or the view is final for now, so get what is missing. */
   function commit() {
-    coming = undefined
+    if (coming === state.year) coming = undefined
+    // The tape is still rolling, and that year was asked for already.
+    if (coming !== undefined) return
     fetchNow()
     redraw()
   }
@@ -245,27 +251,28 @@ export function mountMap(
     frame = 0
     if (!width || !height) return
     const now = performance.now()
-    const list = levels(state.year).map(level => ({ year: state.year, level }))
-    const wanted = list.at(-1)!
+    const { map: wanted, states, hasFailed } = choose(state.year)
     if (!isSame(wanted, goal)) {
       goal = wanted
       goalSince = now
     }
-    const states = statesOf(wanted)
     const isLoading = states.has('loading')
-    const isLost = isUnusable(wanted)
+    const isLost = isUnusable(states)
     const isPassing = coming !== undefined && coming !== state.year
     if (!isSame(wanted, shown)) {
       const kept = shown && !tooFine(shown) ? coverage(shown) : 0
       // Soon the map on screen may no longer cover it. The fade has to be over by then.
       const isShort = kept < 1 || coverage(shown!, state.zoom - MARGIN) < 1
       const rested = now - goalSince
-      // The next map waits until it is whole and the choice rests. A map with holes gives way sooner: at once to a whole
-      // one, and on a slow line to one that covers more.
-      const isReady = isLoading ? rested >= PATIENCE && coverage(wanted) > kept : rested >= REST || isShort
-      // With nothing on screen to keep, the new map builds up on the grid.
-      if (!kept) show(wanted)
-      else if (isReady && !isLost && !isPassing && !old) show(wanted, now)
+      // The next map waits until it is whole and the choice rests. On a slow line it takes over sooner from a map that
+      // left most of the screen empty.
+      const isReady = isLoading
+        ? rested >= PATIENCE && kept < 0.5 && coverage(wanted) > kept
+        : rested >= REST || isShort
+      if (isPassing && shown) {
+        // The tape is still rolling to another year.
+      } else if (!kept) show(wanted)
+      else if (isReady && !isLost && !old) show(wanted, now)
     }
 
     drawGrid()
@@ -279,7 +286,6 @@ export function mountMap(
     const isLong = isWaiting && now - Math.max(waitingSince, goalSince) >= PATIENCE
     if ((isWaiting && !isLost) || now - goalSince < REST)
       timer = window.setTimeout(redraw, isLong ? PATIENCE : REST)
-    const hasFailed = list.some(layer => statesOf(layer).has('failed'))
     name(hasFailed, isLong)
     // What arrived or failed can call for images or coarser levels that were unknown at the last request.
     if ((isLoading || isLost || !isSame(wanted, fetched)) && now - goalSince >= REST && !isPassing)
@@ -296,9 +302,22 @@ export function mountMap(
 
   /** The part of the screen that a map covers, or 0 without a single image. A gap in the source counts as covered. */
   function coverage({ year, level }: Layer, zoom = state.zoom): number {
-    const states = cells(year, zoom, level).map(place => tiles.find(place).state)
-    if (!states.includes('ready')) return 0
-    return states.filter(state => state === 'ready' || state === 'gap').length / states.length
+    const size = TILE * 2 ** (zoom - level)
+    const left = columnAt(state.x, level) - width / 2 / size
+    const top = rowAt(state.y, level) - height / 2 / size
+    const overlap = (from: number, length: number) => Math.min(from + length, 1) - Math.max(from, 0)
+    let covered = 0
+    let hasImage = false
+    for (const place of cells(year, zoom, level)) {
+      const { state } = tiles.find(place)
+      hasImage ||= state === 'ready'
+      if (state === 'ready' || state === 'gap')
+        covered +=
+          overlap(((place.column - left) * size) / width, size / width) *
+          overlap(((place.row - top) * size) / height, size / height)
+    }
+    // Adding parts up is not exact.
+    return hasImage ? Math.round(covered * 1000) / 1000 : 0
   }
 
   /** Zoomed out this far, the map on screen would be a stamp of a great many tiles. */
@@ -328,18 +347,24 @@ export function mountMap(
   function drawOld(now: number) {
     const { layer, since } = old!
     const part = (now - since) / FADE
-    if (part >= 1) {
+    if (part >= 1 || tooFine(layer)) {
       old = undefined
       return
     }
-    context.globalAlpha = 1 - part
-    context.fillStyle = PAPER
+    context.save()
+    context.beginPath()
     for (const place of cells(layer.year, state.zoom, layer.level)) {
-      const [left, top, right, bottom] = edges(place)
-      if (tiles.find(place).state === 'ready') drawTile(place)
-      else context.fillRect(left, top, right - left, bottom - top)
+      if (tiles.find(place).state === 'ready') {
+        context.globalAlpha = 1 - part
+        drawTile(place)
+      } else {
+        const [left, top, right, bottom] = edges(place)
+        context.rect(left, top, right - left, bottom - top)
+      }
     }
-    context.globalAlpha = 1
+    context.clip()
+    drawGrid(1 - part)
+    context.restore()
   }
 
   /** Tells which map is in the middle of the screen, and when the wait for it or for another one gets long. */
@@ -401,7 +426,8 @@ export function mountMap(
   }
 
   /** The squares that show wherever there is no map. They follow the tile edges at every zoom. */
-  function drawGrid() {
+  function drawGrid(alpha = 1) {
+    context.globalAlpha = alpha
     context.fillStyle = PAPER
     context.fillRect(0, 0, canvas.width, canvas.height)
     const level = Math.round(state.zoom + 0.3) + 3
@@ -413,11 +439,11 @@ export function mountMap(
       row: rowAt(state.y, level) - height / 2 / step,
     }
     for (let c = Math.ceil(first.column); (c - first.column) * step < width; c++) {
-      context.globalAlpha = c % 4 ? 0.22 : 0.5
+      context.globalAlpha = alpha * (c % 4 ? 0.22 : 0.5)
       context.fillRect(Math.round((c - first.column) * step * density), 0, line, canvas.height)
     }
     for (let r = Math.ceil(first.row); (r - first.row) * step < height; r++) {
-      context.globalAlpha = r % 4 ? 0.22 : 0.5
+      context.globalAlpha = alpha * (r % 4 ? 0.22 : 0.5)
       context.fillRect(0, Math.round((r - first.row) * step * density), canvas.width, line)
     }
     context.globalAlpha = 1

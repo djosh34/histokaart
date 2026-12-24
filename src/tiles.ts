@@ -2,7 +2,7 @@
 import { type Archive, decode, TIMEOUT } from './archive.ts'
 import { BLOCK, columnAt, metresPerPixel, rowAt, type Sheet, TILE } from './catalog.ts'
 import { firstYearOf, imageIn, type Pack } from './pack.ts'
-import { isStored } from './store.ts'
+import { inTime, isStored } from './store.ts'
 
 /** `gap`: the source has no map here. `absent`: not in the archive yet. `failed`: could not be fetched, will retry. */
 type Missing = { state: 'loading' | 'failed' | 'gap' | 'absent' }
@@ -47,6 +47,8 @@ export class Tiles {
   private packs = new Map<string, PackEntry>()
   private squares = new Map<string, Entry<Sheet[]>>()
   private images = new Map<string, ImageBitmap>()
+  /** How many images stay in memory. More than usual on a very large screen. */
+  private room = KEEP_IMAGES
   private screen: Place[] = []
   private edge: Place[] = []
   private later: Place[] = []
@@ -65,7 +67,7 @@ export class Tiles {
   }
 
   /** Which image belongs to a place, or why there is none. Never starts a request. */
-  lookup(place: Place): Missing | { state: 'known'; picture: Picture } {
+  private lookup(place: Place): Missing | { state: 'known'; picture: Picture } {
     const name = nameOf(place)
     const entry = this.packs.get(name)
     const pack = entry?.value
@@ -114,7 +116,8 @@ export class Tiles {
 
   /** The sheets around a place. Undefined until they are here. */
   sheets(x: number, y: number): Sheet[] | undefined {
-    return this.squares.get(squareAt(x, y))?.value
+    const square = this.squares.get(squareAt(x, y))
+    return square?.value ?? (square?.failures ? [] : undefined)
   }
 
   /**
@@ -123,7 +126,13 @@ export class Tiles {
    */
   want(screen: Place[], edge: Place[], later: Place[], x: number, y: number) {
     this.screen = screen
-    this.edge = edge
+    // What does not fit in memory next to the screen, and the map before it, would push the rest out again and again.
+    const onScreen = new Set(screen.map(keyOf))
+    this.room = Math.max(KEEP_IMAGES, 3 * onScreen.size)
+    this.edge = unique(edge.filter(place => !onScreen.has(keyOf(place)))).slice(
+      0,
+      this.room - 2 * onScreen.size,
+    )
     this.later = later
     this.areas = squaresAround(x, y)
     this.calmAt = Math.max(this.calmAt, Date.now() + CALM)
@@ -287,7 +296,9 @@ export class Tiles {
           range.map(async picture => {
             const file = files.get(picture.number)
             if (!file) throw new Error('Not an image')
-            if (show) this.keep(picture, await decode(file))
+            const image = show && (await inTime(decode(file)))
+            if (image) this.keep(picture, image)
+            else if (show) throw new Error('Not decoded')
           }),
         )
       }
@@ -299,7 +310,7 @@ export class Tiles {
   private keep({ key }: Picture, image: ImageBitmap) {
     this.images.set(key, image)
     for (const [oldest, image] of this.images) {
-      if (this.images.size <= KEEP_IMAGES) break
+      if (this.images.size <= this.room) break
       image.close()
       this.images.delete(oldest)
     }
@@ -379,6 +390,8 @@ function rangesOf(
   return ranges.sort((a, b) => rank(a) - rank(b))
 }
 
+const keyOf = ({ year, level, row, column }: Place) => `${year}/${level}/${row}/${column}`
+const unique = (places: Place[]) => [...new Map(places.map(place => [keyOf(place), place])).values()]
 const task = (): Task => ({ busy: false, failures: 0, retryAt: 0 })
 const blockAt = (row: number, column: number) => `${Math.floor(row / BLOCK)}-${Math.floor(column / BLOCK)}`
 const nameOf = ({ level, row, column }: Place) => `${level}/${blockAt(row, column)}`

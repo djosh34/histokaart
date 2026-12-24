@@ -81,12 +81,15 @@ function chooseYear() {
   map.commit()
 }
 timeline.set(state.year)
+function stopTape() {
+  timeline.stop()
+  map.expect(undefined)
+}
 
 const input = mountInput(element('stage'), surfaceAt, {
   touch: () => {
     credits.open = false
-    timeline.stop()
-    map.expect(undefined)
+    stopTape()
   },
   pan: (dx, dy) => {
     map.pan(dx, dy)
@@ -100,8 +103,11 @@ const input = mountInput(element('stage'), surfaceAt, {
   roll: dx => map.expect(timeline.yearAfter(dx)),
   pick: x => map.expect(timeline.pick(x)),
   settle: surface => {
-    if (surface === 'year') timeline.land()
-    else map.commit()
+    if (surface === 'year') {
+      timeline.land()
+      map.expect(undefined)
+    }
+    map.commit()
   },
 })
 function surfaceAt(target: Element) {
@@ -124,13 +130,14 @@ band.addEventListener('keydown', event => {
   if (!step) return
   event.preventDefault()
   input.stop()
+  stopTape()
   timeline.set(state.year + step)
 })
 
 addEventListener('online', map.resume)
 addEventListener('pagehide', save)
 document.addEventListener('visibilitychange', () => {
-  timeline.stop()
+  stopTape()
   if (document.hidden) save()
   else map.resume()
 })

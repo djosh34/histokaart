@@ -461,16 +461,42 @@ test.describe('images', () => {
     await app.shows(1900, 9)
   })
 
-  test('an image that never finishes decoding does not keep the others away', async ({ app, site }) => {
-    await app.idle(site.bucket)
-    await app.page.addInitScript(() => {
-      const decode = window.createImageBitmap
-      let count = 0
-      window.createImageBitmap = ((file: Blob) =>
-        count++ ? decode(file) : new Promise(() => {})) as typeof createImageBitmap
+  for (const from of ['the phone', 'the bucket'])
+    test(`an image from ${from} that never finishes decoding is tried again`, async ({ page, site }) => {
+      const app = new App(page)
+      if (from === 'the phone') {
+        await page.goto(site.url)
+        await app.shows(1900, 9)
+        await app.idle(site.bucket)
+      }
+      await page.addInitScript(() => {
+        const decode = window.createImageBitmap
+        let count = 0
+        window.createImageBitmap = ((file: Blob) =>
+          count++ ? decode(file) : new Promise(() => {})) as typeof createImageBitmap
+      })
+      await page.goto(site.url)
+      await app.shows(1900, 9)
     })
-    await app.page.reload()
-    await app.shows(1900, 9)
+
+  test('on a large screen the app comes to rest too', async ({ page, site }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => {
+      const decode = window.createImageBitmap
+      Object.assign(window, { decoded: 0 })
+      window.createImageBitmap = ((file: Blob) => {
+        ;(window as unknown as { decoded: number }).decoded++
+        return decode(file)
+      }) as typeof createImageBitmap
+      // The smallest tiles, so the largest number of them.
+      localStorage.setItem('histokaart', '{"year":1900,"x":121700,"y":487400,"zoom":9.25}')
+    })
+    await page.goto(site.url)
+    await new App(page).idle(site.bucket)
+    const decoded = () => page.evaluate(() => (window as unknown as { decoded: number }).decoded)
+    const before = await decoded()
+    await page.waitForTimeout(1000)
+    expect(await decoded()).toBe(before)
   })
 
   test('a storage that was slow once still shows its maps without a connection', async ({
