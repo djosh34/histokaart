@@ -198,11 +198,14 @@ export function mountMap(
     const out = Array.from({ length: Math.min(OUT, level) }, (_, i) =>
       cells(year, zoom - i - 1, level - i - 1, 1, next),
     )
+    const around = (edge: number) => cells(year, zoom, level, edge, next)
     tiles.want(
       // What comes on screen goes first. What is there now may be gone when it arrives.
       [between, next, state].flatMap(at => levels.flatMap(level => cells(year, zoom, level, 0, at))),
-      [...cells(year, zoom, level, EDGE.ready, next), ...out.flat()],
+      // On a wide screen the last of these do not fit in memory.
+      [around(1), out[0] ?? [], around(EDGE.ready), ...out.slice(1)].flat(),
       nextViews(year, level),
+      cells(year, zoom, level).length,
       next.x,
       next.y,
     )
