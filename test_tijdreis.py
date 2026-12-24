@@ -52,7 +52,6 @@ class Bucket:
             raise t.Stop('Bucket down')
         if name == t.COMPLETE:
             self.levels.append(data)
-            self.files[name] = data
         self.files[name] = data
         return len(data), hashlib.md5(data).hexdigest()
 
@@ -68,14 +67,10 @@ class Copy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / 'progress.db'
-        for name, value in dict(CONNECTIONS=8).items():
-            change = patch.object(t, name, value)
-            change.start()
-            self.addCleanup(change.stop)
         ring = [[x, y] for x, y in [(0, 400000), (0, 500000), (100000, 500000), (100000, 400000), (0, 400000)]]
         index = [dict(series='Test', sheet='1', zoom=[0, 1], rings=[ring], **{'from': 1815, 'through': 1816})]
-        for name, value in dict(SERVICES=['1815', '1816', '1817', '1818'], LEVELS=range(3), SPEEDS=(10**6,),
-                                BLANK=BLANK, sheets=lambda: index).items():
+        for name, value in dict(SERVICES=['1815', '1816', '1817', '1818'], LEVELS=range(3), BLANK=BLANK,
+                                SPEEDS=(10**6,), CONNECTIONS=8, sheets=lambda: index).items():
             change = patch.object(t, name, value)
             change.start()
             self.addCleanup(change.stop)
@@ -174,6 +169,51 @@ class Copy(unittest.TestCase):
         self.assertEqual(self.lookup(2, 2, 145, 146), self.esri.tile(2, 2, 145, 146))
         t.check(self.esri, self.bucket, self.progress, samples=5)
 
+    def lose_level(self, *levels):
+        self.lose(*[(2, z, r, c) for z in levels for r in range(36 << z, 37 << z) for c in range(36 << z, 37 << z)])
+
+    def test_repair_finds_the_maps_below_after_a_stop(self):
+        with patch.object(t, 'SHARED_LEVELS', 0):
+            self.lose_level(0, 1)
+            places, add, done = self.find(), t.Progress.add, []
+
+            def once(*args):
+                if done:
+                    raise t.Stop('power cut')
+                done.append(add(*args))
+            with patch.object(t.Progress, 'add', once), self.assertRaisesRegex(t.Stop, 'cut'):
+                t.repair(self.esri, self.bucket, self.progress, places)
+            t.repair(self.esri, self.bucket, self.progress, places)
+            t.check(self.esri, self.bucket, self.progress, samples=20)
+
+    def test_repair_keeps_the_codes_of_a_new_pack_after_a_stop(self):
+        only = lambda s, z, r, c: b'\xff\xd8%d %d' % (r, c) if s == 2 and z == 2 else None if z == 2 else CLEAR
+        with patch.object(self.esri, 'tile', only), patch.object(t, 'wanted', lambda p, z: {
+                (r, c): 4 for r in range(144, 148) for c in range(144, 148)} if z == 2 else {(35, 35): 4}):
+            self.lose(*[(2, 2, r, c) for r in range(144, 148) for c in range(144, 148)])
+            name, places = t.pack_name(2, 18, 18), [[2, r, c, '1817'] for r in range(144, 148) for c in range(144, 148)]
+            self.assertNotIn(name, self.bucket.files)
+            with patch.object(t.Progress, 'add', side_effect=t.Stop('cut')), self.assertRaisesRegex(t.Stop, 'cut'):
+                t.repair(self.esri, self.bucket, self.progress, places)
+            first = self.bucket.files[name]
+            self.esri.hiccups[2, 2, 144, 144] = 1
+            with patch.object(self.bucket, 'put', side_effect=AssertionError('uploaded twice')):
+                t.repair(self.esri, self.bucket, self.progress, places)
+            self.assertEqual(self.bucket.files[name], first)
+            self.assertEqual(self.progress.objects()[name], t.facts(first))
+
+    def test_repair_refuses_a_damaged_pack_and_the_storage_limit(self):
+        self.lose((2, 2, 145, 146))
+        places, name = self.find(), t.pack_name(2, 18, 18)
+        good = self.bucket.files[name]
+        with patch.object(t, 'STORAGE', sum(map(len, self.bucket.files.values()))), \
+                self.assertRaisesRegex(t.Stop, '€6'):
+            t.repair(self.esri, self.bucket, self.progress, places)
+        self.bucket.files[name] = damaged = good[:-1] + b'?'
+        with self.assertRaisesRegex(t.Stop, 'not as recorded'):
+            t.repair(self.esri, self.bucket, self.progress, places)
+        self.assertEqual(self.bucket.files[name], damaged)
+
     def test_repair_changes_nothing_when_esri_still_answers_404(self):
         self.run_copy()
         files = dict(self.bucket.files)
@@ -182,7 +222,7 @@ class Copy(unittest.TestCase):
 
     def test_repair_also_fetches_the_maps_below(self):
         with patch.object(t, 'SHARED_LEVELS', 0):
-            self.lose(*[(2, z, r, c) for z in (0, 1) for r in range(36 << z, 37 << z) for c in range(36 << z, 37 << z)])
+            self.lose_level(0, 1)
             self.assertEqual(self.lookup(2, 2, 145, 146), 1)
             t.repair(self.esri, self.bucket, self.progress, self.find())
             self.assertEqual(self.lookup(2, 2, 145, 146), self.esri.tile(2, 2, 145, 146))

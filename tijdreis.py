@@ -197,12 +197,12 @@ class Progress:
             yield row, col, array('H', zlib.decompress(table))
 
     def codes(self, z, row, col):
-        """One lookup table and its number of images. Nothing is requested yet in a pack without a record."""
+        """A pack's table, number of images, size and MD5. Without a record nothing is requested yet."""
         with self.lock:
-            found = self.db.execute('SELECT codes, images FROM packs WHERE z=? AND row=? AND col=?',
+            found = self.db.execute('SELECT codes, images, size, md5 FROM packs WHERE z=? AND row=? AND col=?',
                                     (z, row, col)).fetchone()
-        return (array('H', zlib.decompress(found[0])), found[1]) if found else (
-            array('H', [SKIPPED] * (64 * len(SERVICES))), 0)
+        return (array('H', zlib.decompress(found[0])), *found[1:]) if found else (
+            array('H', [SKIPPED] * (64 * len(SERVICES))), 0, 0, None)
 
     def done(self, z):
         with self.lock:
@@ -250,16 +250,24 @@ def wanted(progress, z):
     return want
 
 
+def unasked(progress, z, want):
+    """Wanted tiles that were never requested: pack row and column, tile and service."""
+    rest = dict(want)
+    for row, col, codes in progress.level(z):
+        for t in range(64):
+            bits, part = rest.pop((row * 8 + t // 8, col * 8 + t % 8), 0), codes[t * len(SERVICES):][:len(SERVICES)]
+            if bits and SKIPPED in part:
+                yield from ((row, col, t, s) for s, code in enumerate(part) if bits >> s & 1 and code == SKIPPED)
+    for (row, col), bits in rest.items():
+        yield from ((row >> 3, col >> 3, row % 8 * 8 + col % 8, s) for s in range(len(SERVICES)) if bits >> s & 1)
+
+
 def verify(progress, z, want):
     """Stop if a level lacks packs or tiles that the current rule wants."""
     missing = {(r >> 3, c >> 3) for r, c in want} - progress.done(z)
     require(not missing, f'Level {z} misses {len(missing)} packs')
-    for row, col, codes in progress.level(z):
-        for t in range(64):
-            bits = want.get((row * 8 + t // 8, col * 8 + t % 8), 0)
-            part = codes[t * len(SERVICES):(t + 1) * len(SERVICES)]
-            require(not any(bits >> s & 1 and code == SKIPPED for s, code in enumerate(part)),
-                    f'{pack_name(z, row, col)} lacks tiles that it should have')
+    for row, col, _, _ in unasked(progress, z, want):
+        raise Stop(f'{pack_name(z, row, col)} lacks tiles that it should have')
 
 
 def finished(z):
@@ -492,30 +500,30 @@ def repair(esri, bucket, progress, places):
     A place is [level, row, column, service], as --check writes them. Images keep their codes, new ones
     follow after them. A map that turns up can make tiles below it wanted, so go down level by level.
     """
-    lacking, replaced = {}, []
+    lacking, replaced, stored = {}, [], bucket.list()
     for z, row, col, service in places:
         tile = row % 8 * 8 + col % 8, SERVICES.index(service)
         lacking.setdefault(z, {}).setdefault((row >> 3, col >> 3), set()).add(tile)
     with ThreadPoolExecutor(CONNECTIONS) as pool:
         for z in LEVELS:
             packs = lacking.get(z, {})
-            if replaced:
-                for (row, col), bits in wanted(progress, z).items():
-                    codes, t = progress.codes(z, row >> 3, col >> 3)[0], row % 8 * 8 + col % 8
-                    for s in range(len(SERVICES)):
-                        if bits >> s & 1 and codes[t * len(SERVICES) + s] == SKIPPED:
-                            packs.setdefault((row >> 3, col >> 3), set()).add((t, s))
+            if lacking and z > min(lacking):   # also when an earlier run already replaced the pack above
+                for row, col, t, s in unasked(progress, z, wanted(progress, z)):
+                    packs.setdefault((row, col), set()).add((t, s))
             for (row, col), tiles in sorted(packs.items()):
-                name, (codes, count), images = pack_name(z, row, col), progress.codes(z, row, col), {}
-                old = array('H', codes)
-                if count:
+                name, images = pack_name(z, row, col), {}
+                old, count, *recorded = progress.codes(z, row, col)
+                codes = array('H', old)
+                if name in stored:
+                    # After a stop between upload and record, the pack in the bucket is the newer one. Without
+                    # what was added to it, it must still be the recorded pack, byte for byte.
                     data = bucket.call('GET', name)[1]
-                    stored, offsets = unpack(data)
-                    # After a stop between upload and record, the pack in the bucket is the newer one.
-                    require(all(a == b or b < IMAGE for a, b in zip(stored, codes)), f'{name} is not as recorded')
-                    codes = array('H', stored)
+                    table, offsets = unpack(data)
+                    codes = array('H', table)
                     images = {data[a:b]: IMAGE + i for i, (a, b) in enumerate(zip(offsets, offsets[1:]))}
-                before = len(images)
+                    require(stored[name] == facts(data) and all(a == b or b < IMAGE for a, b in zip(codes, old))
+                            and (not count or facts(pack(old, list(images)[:count])) == tuple(recorded)),
+                            f'{name} is not as recorded')
                 tiles = [(t, s) for t, s in sorted(tiles) if codes[t * len(SERVICES) + s] in (ABSENT, SKIPPED)]
                 answers = pool.map(lambda ts: esri.get(ts[1], z, row * 8 + ts[0] // 8, col * 8 + ts[0] % 8), tiles)
                 for (t, s), (_, data) in zip(tiles, answers):
@@ -524,10 +532,15 @@ def repair(esri, bucket, progress, places):
                     continue
                 info = 0, None
                 if images:
-                    info = bucket.put(name, pack(codes, images))
+                    data = pack(codes, images)
+                    info = facts(data)
+                    if stored.get(name) != info:
+                        size = sum(size for size, _ in {**stored, name: info}.values())
+                        require(size <= STORAGE, 'This pack would exceed €6 per month')
+                        stored[name] = bucket.put(name, data)
                     replaced.append(name)
                 progress.add(z, row, col, codes, len(images), info)
-                print(f'{name}: {len(images) - before} new images, {sum(a != b for a, b in zip(codes, old))} '
+                print(f'{name}: {len(images) - count} new images, {sum(a != b for a, b in zip(codes, old))} '
                       f'tiles changed', flush=True)
     print(f'{len(replaced)} packs replaced: {replaced}', flush=True)
 

@@ -24,7 +24,7 @@ The app is a folder of static files. There is no server. The page reads the buck
 | `src/catalog.ts`                               | The tile grid, the map series and the sheets                               |
 | `src/update.ts`, `src/sw/sw.ts`                | The offline copy of the app and the update notice                          |
 
-A pack starts with tables that say which image each of its 64 tiles shows in every year. After that the app reads ranges of bytes, each with several images that lie close together. Nothing changes under its name, so the phone fetches it once.
+A pack starts with tables that say which image each of its 64 tiles shows in every year. After that the app reads ranges of bytes, each with several images that lie close together. A pack keeps its name and its content, so the phone fetches it once. The exception is a repair of the archive, see [below](#run).
 
 The screen shows one map at a time: one year at one level. The next one waits until it covers the screen, and then they fade. What is missing shows the grid, never another map.
 
@@ -111,7 +111,9 @@ sudo systemd-run --collect --unit=histokaart-tijdreis --uid="$(id -un)" -p Worki
 
 The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or Scaleway does not answer, or when Esri replaces a bundle during the copy. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Reading it makes the copier wait, and after ten minutes stop, so read a copy instead. Add `--check` when the copy is complete. It compares the bucket with the tables, checks the storage class of every object, asks Esri again for every tile with code 0, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest. That takes about half an hour.
 
-If Esri has tiles that the archive lacks, the check fails and writes them to `missing.json` next to `progress.db`. Run `tijdreis.py --repair <that file>` in the same way. It asks Esri again, replaces only the packs concerned and prints their names. Images keep their codes. Then run `--check` again. A phone keeps the table of a pack, so the app has to fetch replaced packs again.
+If Esri has tiles that the archive lacks, the check fails and writes them to `missing.json` next to `progress.db`. Run `tijdreis.py --repair <that file>` in the same way. It asks Esri again, replaces only the packs concerned and prints the name of each. After a stop, run it again with the same file. Then run `--check` again.
+
+Images keep their codes in a replaced pack, but every new image moves all of them by 4 bytes. A phone that kept the old table would cut the images wrong. So after the repair, not before, release the app with a higher number in `NAME` in `src/store.ts`. Then phones start with an empty store.
 
 ### PDOK packages
 
