@@ -37,7 +37,8 @@ const TOGETHER = { now: { gap: 100_000, size: 250_000 }, later: { gap: 300_000, 
 const PACE = { quick: 300, slow: 700, least: 1 / 8 }
 /**
  * How many decoded images stay in memory, at 256 kB each: this many screens, but at least and at most so many images. That
- * holds the screen, the map before it, the edge and one level to zoom out. On a phone all three levels fit.
+ * holds the screen, the map before it, the edge and one level to zoom out. On a phone all three levels fit. A 4K window
+ * always gets three screens, which can be more than the most.
  */
 const KEEP_IMAGES = { screens: 6, least: 400, most: 800 }
 /** Tables take about 40 kB each. */
@@ -124,22 +125,26 @@ export class Tiles {
   }
 
   /**
-   * Replaces what the map needs, in stages and each with the most important place first: what is on screen, what lies
-   * around it and should be ready to draw, and what only goes to the phone for later. `size` is the number of tiles on one
-   * screen.
+   * Replaces what the map needs, in stages and each with the most important place first: what comes on screen in a moment
+   * and what is there now, what lies around it and should be ready to draw, and what only goes to the phone for later.
    */
-  want(screen: Place[], edge: Place[], later: Place[], size: number, x: number, y: number) {
-    this.screen = screen
+  want(screen: Place[], ahead: Place[], edge: Place[], later: Place[], x: number, y: number) {
     // What does not fit in memory next to the screen, and the map before it, would push the rest out again and again.
-    const onScreen = new Set(screen.map(keyOf))
     const { screens, least, most } = KEEP_IMAGES
-    const needed = onScreen.size + size
-    this.room = Math.max(needed, Math.min(most, Math.max(least, screens * size)))
-    const around = new Map(edge.map(place => [keyOf(place), place]))
-    this.edge = [...around]
-      .filter(([key]) => !onScreen.has(key))
-      .map(([, place]) => place)
-      .slice(0, this.room - needed)
+    const known = new Set(screen.map(keyOf))
+    const size = known.size
+    this.room = Math.max(3 * size, Math.min(most, Math.max(least, screens * size)))
+    let free = this.room - 2 * size
+    const fit = (places: Place[]) =>
+      places.filter(place => {
+        const key = keyOf(place)
+        if (known.has(key) || free <= 0) return false
+        known.add(key)
+        free--
+        return true
+      })
+    this.screen = [...fit(ahead), ...screen]
+    this.edge = fit(edge)
     this.later = later
     this.areas = squaresAround(x, y)
     this.calmAt = Math.max(this.calmAt, Date.now() + CALM)
