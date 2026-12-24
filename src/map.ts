@@ -23,7 +23,7 @@ export type Shown = {
   sheet?: Sheet
   /** The year in the index that tells which edition of that sheet it is. */
   sheetYear: number
-  /** Whether there is any map on screen. */
+  /** Whether there is a map to name: one on screen, and no gap in the middle. */
   visible: boolean
   /** How far the chosen map is, or what is in the middle of the screen when it is there. */
   state: Found['state']
@@ -387,20 +387,25 @@ export function mountMap(
     const { year, level } = shown!
     const places = cells(year, state.zoom, level)
     const middle = tiles.find(places[0]!).state
-    const visible = places.some(place => tiles.find(place).state === 'ready')
+    // A strip behind the timeline is not a map on screen.
+    const bottom = (height - COVERED) * density
+    const isShown = (place: Place) => edges(place)[1] < bottom && tiles.find(place).state === 'ready'
+    const visible = middle === 'ready' || places.some(isShown)
     const sheets = tiles.sheets(state.x, state.y)
     const sheetIn = (when: number) => sheetAt(sheets ?? [], when, level, state.x, state.y)
     const sheetYear = indexYear(year, level, when => tiles.firstYear({ ...places[0]!, year: when }))
     // The index has holes, so it may know the sheet only from a later year on.
     const sheet = sheetIn(sheetYear) ?? sheetIn(year)
+    const isGap = middle === 'gap' && !sheet
     // While the middle is on its way, or lies in a gap in the map around it, the label keeps what it says.
-    const isUnclear =
-      middle === 'loading' || (visible && (!sheets || (middle === 'gap' && !sheet && isNamed)))
-    if (isUnclear && !hasFailed && !isLong) return
-    isNamed = true
+    const isUnclear = middle === 'loading' || (visible && (!sheets || (isGap && isNamed)))
+    const isUrgent = hasFailed || (isLong && middle !== 'gap')
+    if (isUnclear && !isUrgent) return
     const isLoading = isLong && (middle === 'loading' || !isSame(shown!, goal))
+    // Words about loading or the connection do not stay.
+    isNamed = !hasFailed && !isLoading
     const progress = hasFailed ? 'failed' : isLoading ? 'loading' : middle
-    onShown({ year, level, sheet, sheetYear, visible, state: progress })
+    onShown({ year, level, sheet, sheetYear, visible: visible && !isGap, state: progress })
   }
 
   function drawTile(place: Place) {

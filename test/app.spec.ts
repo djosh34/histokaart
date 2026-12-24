@@ -1,5 +1,6 @@
+import type { Page } from '@playwright/test'
 import { columnAt, metresPerPixel, rowAt } from '../src/catalog.ts'
-import { App, expect, test } from './app.ts'
+import { App, expect, type Site, test } from './app.ts'
 import { colourOf, EDITIONS, GAPS, SHEET, stripes } from './fake.ts'
 
 /** Metres that one screen pixel covers at the zoom the app starts with. */
@@ -790,6 +791,65 @@ test.describe('images', () => {
     expect(colour).not.toEqual(colourOf(1970, 9))
     site.bucket.onImage = () => {}
     await app.shows(1970, 9)
+  })
+
+  test.describe('a gap in the middle of the screen', () => {
+    /** Maps from this row of packs on, and gaps above it. The index knows no sheet there. */
+    const first = Math.ceil(rowAt(487_400, 9) / 8)
+    /** The pack on the right starts 100 pixels from the middle. Its images do not come, so the app keeps loading. */
+    const right = Math.ceil(columnAt(121_700, 9) / 8)
+    /** Opens the app with the edge of the map so many pixels below the middle. */
+    async function open(page: Page, site: Site, below: number) {
+      site.bucket.onPack = (_level, pack, name) =>
+        Number(name.split(/[/-]/)[1]) < first && name.startsWith('9/') ? GAPS : pack
+      site.bucket.sheets = []
+      site.bucket.onImage = ({ level, column }) => {
+        if (level === 9 && column >= right * 8) return new Promise(() => {})
+      }
+      const x = 121_700 + (right * 8 - columnAt(121_700, 9)) * 256 * SCALE - 100 * SCALE
+      const y = 487_400 + (rowAt(487_400, 9) - first * 8) * 256 * SCALE + below * SCALE
+      const view = JSON.stringify({ year: 1900, x, y, zoom: 9 })
+      await page.addInitScript(view => localStorage.setItem('histokaart', view), view)
+      await page.goto(site.url)
+      await expect.poll(() => new App(page).colourAt(195, 422 + below + 40)).toEqual(colourOf(1900, 9))
+    }
+    const series = (page: Page) => expect(page.locator('#series'))
+
+    for (const below of [150, 370])
+      test(`gets no name from a map that starts ${below} pixels below it`, async ({ page, site }) => {
+        await open(page, site, below)
+        await series(page).toHaveText('Geen kaart op deze plek')
+        await page.waitForTimeout(1500)
+        await series(page).toHaveText('Geen kaart op deze plek')
+      })
+
+    test('loses the name of a map of which only a strip behind the timeline is left', async ({
+      page,
+      site,
+    }) => {
+      await open(page, site, -100)
+      await series(page).toHaveText('Topografische Militaire Kaart & Bonnebladen')
+      const app = new App(page)
+      await app.drag([195, 200], [195, 400])
+      await series(page).toHaveText('Topografische Militaire Kaart & Bonnebladen')
+      await app.drag([195, 200], [195, 470])
+      await series(page).toHaveText('Geen kaart op deze plek')
+    })
+
+    test('loses the words about loading', async ({ page, site }) => {
+      let release = () => {}
+      const late = new Promise<void>(done => {
+        release = done
+      })
+      await page.route(new RegExp(`/9/${first - 1}-${right - 1}[?]`), async route => {
+        await late
+        await route.continue()
+      })
+      await open(page, site, 150)
+      await expect(page.locator('#note')).toHaveText('laadt…')
+      release()
+      await series(page).toHaveText('Geen kaart op deze plek')
+    })
   })
 
   test('the label keeps its name where nothing has arrived yet', async ({ app, site }) => {
