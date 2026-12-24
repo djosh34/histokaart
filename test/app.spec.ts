@@ -304,17 +304,18 @@ test.describe('images', () => {
     await app.shows(1900, 7)
   })
 
-  test('on a slow line a map with holes gives way to one that covers more', async ({ page, site }) => {
-    const middle = Math.floor(rowAt(487_400, 7))
+  test('on a slow line a mostly empty screen gives way to a map that covers more', async ({ page, site }) => {
+    const below = Math.floor(rowAt(487_400, 6)) + 1
     site.bucket.onImage = ({ level, row }) => {
-      if (level === 7 && row === middle + 2) return new Promise(() => {})
+      if (level === 7 || level === 8 || (level === 6 && row === below)) return new Promise(() => {})
     }
     await page.goto(site.url)
     const app = new App(page)
     await app.shows(1900, 9)
     await app.pinch(200, 50)
-    await expect.poll(() => app.colourAt(195, 422)).toEqual(colourOf(1900, 7))
-    await expect.poll(() => app.colourAt(3, 3)).toEqual(colourOf(1900, 7))
+    await app.pinch(100, 50)
+    await expect.poll(() => app.colourAt(195, 422)).toEqual(colourOf(1900, 6))
+    await expect.poll(() => app.colourAt(3, 3)).toEqual(colourOf(1900, 6))
   })
 
   test('once the screen is done, the next steps come to the phone: along, in, out and other years', async ({
