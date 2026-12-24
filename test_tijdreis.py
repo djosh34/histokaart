@@ -20,6 +20,7 @@ class Esri:
         self.pace = t.Pace()
         self.stopped = None
         self.asked = Counter()
+        self.hiccups = Counter()   # places that answer 404 this many times although there is a map
 
     def tile(self, s, z, row, col):
         if s == 3 or row >> z == 38:
@@ -31,6 +32,9 @@ class Esri:
     def get(self, *place):
         self.asked[place] += 1
         data = self.tile(*place)
+        if self.hiccups[place]:
+            self.hiccups[place] -= 1
+            data = None
         return None if data is None else f'tag {place[0] // 2}', data
 
 
@@ -49,8 +53,11 @@ class Bucket:
         if name == t.COMPLETE:
             self.levels.append(data)
             self.files[name] = data
-        assert self.files.setdefault(name, data) == data
+        self.files[name] = data
         return len(data), hashlib.md5(data).hexdigest()
+
+    def call(self, method, name):
+        return None, self.files[name]
 
     def read(self, name, first, last):
         return self.files[name][first:last + 1]
@@ -61,6 +68,10 @@ class Copy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / 'progress.db'
+        for name, value in dict(CONNECTIONS=8).items():
+            change = patch.object(t, name, value)
+            change.start()
+            self.addCleanup(change.stop)
         ring = [[x, y] for x, y in [(0, 400000), (0, 500000), (100000, 500000), (100000, 400000), (0, 400000)]]
         index = [dict(series='Test', sheet='1', zoom=[0, 1], rings=[ring], **{'from': 1815, 'through': 1816})]
         for name, value in dict(SERVICES=['1815', '1816', '1817', '1818'], LEVELS=range(3), SPEEDS=(10**6,),
@@ -113,6 +124,67 @@ class Copy(unittest.TestCase):
             self.run_copy()
         self.assertEqual(self.bucket.levels, [])   # the app must not see such a level as finished
 
+    def test_a_single_404_is_asked_again(self):
+        place = 0, 2, 145, 146
+        self.esri.hiccups[place] = self.esri.hiccups[1, 2, 145, 146] = 1
+        with patch.object(t.random, 'random', return_value=0):   # with every repeat for equal ETags
+            self.run_copy()
+        for s in range(2):
+            self.assertEqual(self.lookup(s, 2, 145, 146), self.esri.tile(0, *place[1:]))
+
+    def lose(self, *places):
+        """Copy with a 404 that lasts for the whole copy, as if Esri had a longer hiccup."""
+        for place in places:
+            self.esri.hiccups[place] = 99
+        self.run_copy()
+        self.esri.hiccups.clear()
+
+    def find(self):
+        with self.assertRaisesRegex(t.Stop, 'that the archive lacks'):
+            t.check(self.esri, self.bucket, self.progress, samples=5)
+        self.assertNotIn('tiles/v1/manifest.json', self.bucket.files)
+        return t.json.loads(self.path.with_name('missing.json').read_text())
+
+    def test_check_asks_for_every_missing_tile_and_repair_fills_them(self):
+        self.lose((2, 2, 145, 146), (0, 2, 146, 145), (1, 2, 146, 145))
+        name = t.pack_name(2, 18, 18)
+        old, others = self.bucket.files[name], {k: v for k, v in self.bucket.files.items() if k != name}
+        places = self.find()
+        self.assertEqual(sorted(places), [[2, 145, 146, '1817'], [2, 146, 145, '1815'], [2, 146, 145, '1816']])
+        t.repair(self.esri, self.bucket, self.progress, places)
+        self.assertEqual(self.lookup(2, 2, 145, 146), self.esri.tile(2, 2, 145, 146))
+        self.assertEqual([self.lookup(s, 2, 146, 145) for s in (0, 1)], [self.esri.tile(0, 2, 146, 145)] * 2)
+        new = self.bucket.files[name]
+        (a, x), (b, y) = t.unpack(old), t.unpack(new)
+        self.assertEqual((len(x) + 2, sum(i != j for i, j in zip(a, b))), (len(y), 3))
+        self.assertEqual(new[y[0]:y[len(x) - 1]], old[x[0]:x[-1]])   # the images that were there, unchanged
+        self.assertEqual({k: v for k, v in self.bucket.files.items() if k != name}, others)
+        t.check(self.esri, self.bucket, self.progress, samples=20)
+        self.assertIn('tiles/v1/manifest.json', self.bucket.files)
+        self.run_copy()   # a later start finds every pack as recorded
+
+    def test_repair_continues_after_a_stop_between_upload_and_record(self):
+        self.lose((2, 2, 145, 146))
+        places = self.find()
+        with patch.object(t.Progress, 'add', side_effect=t.Stop('power cut')), self.assertRaisesRegex(t.Stop, 'cut'):
+            t.repair(self.esri, self.bucket, self.progress, places)
+        t.repair(self.esri, self.bucket, self.progress, places)
+        t.check(self.esri, self.bucket, self.progress, samples=5)
+
+    def test_repair_changes_nothing_when_esri_still_answers_404(self):
+        self.run_copy()
+        files = dict(self.bucket.files)
+        t.repair(self.esri, self.bucket, self.progress, [[2, 145, 146, '1818']])
+        self.assertEqual(self.bucket.files, files)
+
+    def test_repair_also_fetches_the_maps_below(self):
+        with patch.object(t, 'SHARED_LEVELS', 0):
+            self.lose(*[(2, z, r, c) for z in (0, 1) for r in range(36 << z, 37 << z) for c in range(36 << z, 37 << z)])
+            self.assertEqual(self.lookup(2, 2, 145, 146), 1)
+            t.repair(self.esri, self.bucket, self.progress, self.find())
+            self.assertEqual(self.lookup(2, 2, 145, 146), self.esri.tile(2, 2, 145, 146))
+            t.check(self.esri, self.bucket, self.progress, samples=20)
+
     def test_services_without_a_map_are_skipped(self):
         with patch.object(t, 'SHARED_LEVELS', 0):
             self.run_copy()
@@ -126,7 +198,8 @@ class Copy(unittest.TestCase):
         self.assertEqual(data.count(b'\xff\xd80 2 144 144'), 1)
         both = [p for p in self.esri.asked if p[0] == 0 and (1, *p[1:]) in self.esri.asked and p[1] == 2]
         self.assertLessEqual(len(both), 9)   # only the first request per pack, to learn the ETag
-        self.assertEqual(max(self.esri.asked.values()), 1)
+        for place, times in self.esri.asked.items():   # a missing tile is asked for twice, a map once
+            self.assertLessEqual(times, 2 if self.esri.tile(*place) is None else 1)
 
     def test_a_reader_of_the_progress_file_does_not_stop_the_copy(self):
         self.run_copy()
