@@ -284,11 +284,15 @@ export class Tiles {
       const { name, pack, number: first } = range[0]!
       const last = range.at(-1)!.number
       const work = async (signal: AbortSignal) => {
-        const files = await this.archive.fetch(name, pack, first, last, signal).catch(error => {
-          // Look on the phone again before the next try: its storage may only have been slow.
-          for (const picture of range) picture.on = undefined
-          throw error
-        })
+        const since = Date.now()
+        const files = await this.archive
+          .fetch(name, pack, first, last, signal)
+          .catch(error => {
+            // Look on the phone again before the next try: its storage may only have been slow.
+            for (const picture of range) picture.on = undefined
+            throw error
+          })
+          .finally(() => show && this.adapt(Date.now() - since))
         // What lies in between came along. It belongs to a place or a year nearby.
         const entry = this.packs.get(name)
         if (entry) for (const number of files.keys()) this.pictureOf(entry, name, pack, number).on = 'phone'
@@ -305,6 +309,12 @@ export class Tiles {
       this.run(range, work, !show)
     }
     return idle.map(({ retryAt }) => retryAt)
+  }
+
+  /** Sets the size of the next requests by how long the last one for the screen took. */
+  private adapt(took: number) {
+    if (took > PACE.slow) this.pace = Math.max(PACE.least, this.pace / 2)
+    else if (took < PACE.quick) this.pace = Math.min(1, this.pace * 2)
   }
 
   private keep({ key }: Picture, image: ImageBitmap) {
@@ -350,9 +360,6 @@ export class Tiles {
       )
       .finally(() => {
         clearTimeout(timer)
-        const took = Date.now() - run.since
-        if (took > PACE.slow) this.pace = Math.max(PACE.least, this.pace / 2)
-        else if (took < PACE.quick) this.pace = Math.min(1, this.pace * 2)
         this.running.delete(run)
         for (const task of tasks) task.busy = false
         this.changed()
