@@ -725,6 +725,29 @@ test.describe('images', () => {
     await later.shows(1900, 9)
   })
 
+  test('a map that mostly fails gives way to a coarser one, or else to the one before', async ({
+    app,
+    site,
+  }) => {
+    await app.idle(site.bucket)
+    const middle = Math.floor(rowAt(487_400, 9))
+    // Of 1970 only level 9 fails, and of 2010 everything, apart from one row of images.
+    site.bucket.onImage = ({ edition, level, row }) => {
+      const fails = edition === 2000 || (edition === 1961 && level === 9)
+      if (fails && !(level === 9 && row === middle)) throw new Error('refused by the test')
+    }
+    await app.chooseYear(1970)
+    await app.shows(1970, 8)
+    await app.chooseYear(1900)
+    await app.shows(1900, 9)
+    await app.chooseYear(2010)
+    await expect(app.page.locator('#note')).toHaveText('kaart uit 1894, geen verbinding')
+    await app.page.waitForTimeout(1000)
+    await app.shows(1900, 9)
+    site.bucket.onImage = () => {}
+    await app.shows(2010, 9)
+  })
+
   test('an image that fails leaves a gap in the new map, not a piece of the old one', async ({
     app,
     site,

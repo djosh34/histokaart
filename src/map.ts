@@ -162,27 +162,36 @@ export function mountMap(
   }
 
   /**
-   * The levels to ask for in a year, finest first, and how far the last one is: the map to show. A coarser level takes
-   * over as a whole where the archive has no copy yet, or where nothing can be fetched.
+   * The levels to ask for in a year, finest first, and the map to show with how far its tiles are. A coarser level takes
+   * over as a whole where the archive has no copy yet, or where most images cannot be fetched. When that is so at every
+   * level, `isLost` is true and the map is the finest one with any image.
    */
   function choose(year: number) {
-    const levels = [levelFor(state.zoom)]
-    let states = statesOf({ year, level: levels[0]! })
-    let hasFailed = states.has('failed')
-    while (levels.at(-1)! > 0 && isUnusable(states)) {
-      levels.push(levels.at(-1)! - 1)
-      states = statesOf({ year, level: levels.at(-1)! })
-      hasFailed ||= states.has('failed')
+    const tried: { map: Layer; states: Found['state'][] }[] = []
+    for (let level = levelFor(state.zoom); level >= 0; level--) {
+      const map = { year, level }
+      const states = cells(year, state.zoom, level).map(place => tiles.find(place).state)
+      tried.push({ map, states })
+      if (!isUnusable(states)) break
     }
-    return { levels, map: { year, level: levels.at(-1)! }, states, hasFailed }
+    const last = tried.at(-1)!
+    const isLost = isUnusable(last.states)
+    const chosen = (isLost && tried.find(({ states }) => states.includes('ready'))) || last
+    return {
+      ...chosen,
+      isLost,
+      levels: tried.map(({ map }) => map.level),
+      hasFailed: tried.some(({ states }) => states.includes('failed')),
+    }
   }
 
-  function statesOf({ year, level }: Layer): Set<Found['state']> {
-    return new Set(cells(year, state.zoom, level).map(place => tiles.find(place).state))
+  function isUnusable(states: Found['state'][]): boolean {
+    if (states.includes('absent')) return true
+    if (states.includes('loading')) return false
+    const failed = states.filter(state => state === 'failed').length
+    // Without a connection a few pieces from the phone are not a map.
+    return failed > states.length / 2 || (failed > 0 && !states.includes('ready'))
   }
-
-  const isUnusable = (states: Set<Found['state']>) =>
-    states.has('absent') || (states.has('failed') && !states.has('ready') && !states.has('loading'))
 
   function fetchNow() {
     clearTimeout(fetching)
@@ -255,28 +264,30 @@ export function mountMap(
     frame = 0
     if (!width || !height) return
     const now = performance.now()
-    const { map: wanted, states, hasFailed } = choose(state.year)
+    const { map: wanted, states, isLost, hasFailed } = choose(state.year)
     if (!isSame(wanted, goal)) {
       goal = wanted
       goalSince = now
     }
-    const isLoading = states.has('loading')
-    const isLost = isUnusable(states)
+    const isLoading = states.includes('loading')
     const isPassing = coming !== undefined && coming !== state.year
     if (!isSame(wanted, shown)) {
       const kept = shown && !tooFine(shown) ? coverage(shown) : 0
       // Soon the map on screen may no longer cover it. The fade has to be over by then.
       const isShort = kept < 1 || coverage(shown!, state.zoom - MARGIN) < 1
       const rested = now - goalSince
-      // The next map waits until it is whole and the choice rests. On a slow line it takes over sooner from a map that
-      // left most of the screen empty.
-      const isReady = isLoading
-        ? rested >= PATIENCE && kept < 0.5 && coverage(wanted) > kept
-        : rested >= REST || isShort
+      // The next map waits until it is whole and the choice rests. It takes over sooner from a map that left most of the
+      // screen empty on a slow line. Without a connection, the one that covers more is the one to show.
+      const isBetter = () => coverage(wanted) > kept
+      const isReady = isLost
+        ? rested >= REST && isBetter()
+        : isLoading
+          ? rested >= PATIENCE && kept < 0.5 && isBetter()
+          : rested >= REST || isShort
       // Nothing changes while the tape is still rolling to another year.
       const isFree = !isPassing || !shown
       if (isFree && !kept) show(wanted)
-      else if (isFree && isReady && !isLost && !old) show(wanted, now)
+      else if (isFree && isReady && !old) show(wanted, now)
     }
 
     drawGrid()
