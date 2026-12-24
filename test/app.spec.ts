@@ -521,6 +521,33 @@ test.describe('images', () => {
     expect(await decoded()).toBe(before)
   })
 
+  test('on a large screen one level out is ready in memory', async ({ page, site }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => {
+      localStorage.setItem('histokaart', '{"year":1900,"x":121700,"y":487400,"zoom":9.25}')
+    })
+    await page.goto(site.url)
+    const app = new App(page)
+    await app.idle(site.bucket)
+    // From here on neither the phone nor the bucket gives anything.
+    await page.evaluate(() => {
+      Cache.prototype.match = () => new Promise(() => {})
+      window.fetch = () => new Promise(() => {})
+    })
+    await app.finger(1, 'down', 720, 250)
+    await app.finger(2, 'down', 720, 650)
+    await app.finger(1, 'move', 720, 360)
+    await app.finger(2, 'move', 720, 540)
+    for (const [x, y] of [
+      [720, 450],
+      [3, 3],
+      [1435, 3],
+      [3, 895],
+      [1435, 895],
+    ] as const)
+      await expect.poll(() => app.colourAt(x, y), `colour at ${x},${y}`).toEqual(colourOf(1900, 8))
+  })
+
   test('a storage that was slow once still shows its maps without a connection', async ({
     app,
     site,
