@@ -217,7 +217,7 @@ class Copy(unittest.TestCase):
             self.assertEqual(self.bucket.files[name], first)
             self.assertEqual(self.progress.objects()[name], t.facts(first))
 
-    def test_repair_refuses_a_damaged_pack_and_the_storage_limit(self):
+    def test_repair_refuses_a_damaged_or_missing_pack_and_the_storage_limit(self):
         self.lose((2, 2, 145, 146))
         places, name = self.find(), t.pack_name(2, 18, 18)
         good = self.bucket.files[name]
@@ -228,6 +228,11 @@ class Copy(unittest.TestCase):
         with self.assertRaisesRegex(t.Stop, 'not as recorded'):
             t.repair(self.esri, self.bucket, self.progress, places)
         self.assertEqual(self.bucket.files[name], damaged)
+        del self.bucket.files[name]
+        with self.assertRaisesRegex(t.Stop, 'missing from the bucket'):
+            t.repair(self.esri, self.bucket, self.progress, places)
+        self.assertNotIn(name, self.bucket.files)
+        self.assertEqual(self.progress.objects()[name], t.facts(good))
 
     def test_repair_changes_nothing_when_esri_still_answers_404(self):
         self.run_copy()

@@ -518,6 +518,7 @@ def repair(esri, bucket, progress, places):
                 name, images = pack_name(z, row, col), {}
                 old, count, *recorded = progress.codes(z, row, col)
                 codes = array('H', old)
+                require(not count or name in stored, f'{name} is missing from the bucket')
                 if name in stored:
                     # After a stop between upload and record, the pack in the bucket is the newer one. Without
                     # what was added to it, it must still be the recorded pack, byte for byte.
@@ -525,7 +526,8 @@ def repair(esri, bucket, progress, places):
                     table, offsets = unpack(data)
                     codes = array('H', table)
                     images = {data[a:b]: IMAGE + i for i, (a, b) in enumerate(zip(offsets, offsets[1:]))}
-                    require(stored[name] == facts(data) and all(a == b or b in (ABSENT, SKIPPED) for a, b in zip(codes, old))
+                    require(stored[name] == facts(data)
+                            and all(a == b or b in (ABSENT, SKIPPED) for a, b in zip(codes, old))
                             and (not count or facts(pack(old, list(images)[:count])) == tuple(recorded)),
                             f'{name} is not as recorded')
                 tiles = [(t, s) for t, s in sorted(tiles) if codes[t * len(SERVICES) + s] in (ABSENT, SKIPPED)]
