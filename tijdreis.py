@@ -525,7 +525,7 @@ def repair(esri, bucket, progress, places):
                     table, offsets = unpack(data)
                     codes = array('H', table)
                     images = {data[a:b]: IMAGE + i for i, (a, b) in enumerate(zip(offsets, offsets[1:]))}
-                    require(stored[name] == facts(data) and all(a == b or b < IMAGE for a, b in zip(codes, old))
+                    require(stored[name] == facts(data) and all(a == b or b in (ABSENT, SKIPPED) for a, b in zip(codes, old))
                             and (not count or facts(pack(old, list(images)[:count])) == tuple(recorded)),
                             f'{name} is not as recorded')
                 tiles = [(t, s) for t, s in sorted(tiles) if codes[t * len(SERVICES) + s] in (ABSENT, SKIPPED)]
@@ -551,7 +551,7 @@ def repair(esri, bucket, progress, places):
 
 
 def check(esri, bucket, progress, samples=1000):
-    """Compare the whole archive with the lookup tables, and samples of it with Esri."""
+    """Compare the whole archive with the lookup tables. Ask Esri for every missing tile and for samples."""
     everything, objects = bucket.list(), progress.objects()   # also checks every storage class
     stored = {name: info for name, info in everything.items() if name.startswith(ROOT)}
     index = read_index(bucket, stored[ROOT + 'sheets.json'][0])
