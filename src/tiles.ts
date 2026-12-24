@@ -35,8 +35,12 @@ const REST = 10_000
 const TOGETHER = { now: { gap: 100_000, size: 250_000 }, later: { gap: 300_000, size: 600_000 } }
 /** After a request that took longer than `slow`, the next ones are half as large. After a quick one they grow again. */
 const PACE = { quick: 300, slow: 700, least: 1 / 8 }
-/** Decoded images take 256 kB each. A phone screen with its edge and the levels to zoom out needs about 200. */
-const KEEP_IMAGES = 400
+/**
+ * How many decoded images stay in memory, at 256 kB each: this many screens, but at least and at most so many images. That
+ * holds the screen, the map before it, the edge and one level to zoom out. On a phone all three levels fit. A 4K window
+ * always gets three screens. That can be more than the most, and does not always hold the whole level to zoom out.
+ */
+const KEEP_IMAGES = { screens: 6, least: 400, most: 800 }
 /** Tables take about 40 kB each. */
 const KEEP_PACKS = 300
 /** The sheets are stored by squares of 8 by 8 tiles at this level. */
@@ -48,7 +52,7 @@ export class Tiles {
   private squares = new Map<string, Entry<Sheet[]>>()
   private images = new Map<string, ImageBitmap>()
   /** How many images stay in memory. More than usual on a very large screen. */
-  private room = KEEP_IMAGES
+  private room = KEEP_IMAGES.least
   private screen: Place[] = []
   private edge: Place[] = []
   private later: Place[] = []
@@ -121,15 +125,28 @@ export class Tiles {
   }
 
   /**
-   * Replaces what the map needs, in stages and each with the most important place first: what is on screen, what lies
-   * around it and should be ready to draw, and what only goes to the phone for later.
+   * Replaces what the map needs, in stages and each with the most important place first: what comes on screen in a moment
+   * and what is there now, what lies around it and should be ready to draw, and what only goes to the phone for later.
    */
-  want(screen: Place[], edge: Place[], later: Place[], x: number, y: number) {
-    this.screen = screen
+  want(screen: Place[], ahead: Place[], edge: Place[], later: Place[], x: number, y: number) {
     // What does not fit in memory next to the screen, and the map before it, would push the rest out again and again.
-    const onScreen = new Set(screen.map(keyOf))
-    this.room = Math.max(KEEP_IMAGES, 3 * onScreen.size)
-    this.edge = edge.filter(place => !onScreen.has(keyOf(place))).slice(0, this.room - 2 * onScreen.size)
+    const { screens, least, most } = KEEP_IMAGES
+    const known = new Set(screen.map(keyOf))
+    const size = known.size
+    this.room = Math.max(3 * size, Math.min(most, Math.max(least, screens * size)))
+    let free = this.room - 2 * size
+    const fit = (places: Place[]) =>
+      places.filter(place => {
+        const key = keyOf(place)
+        if (known.has(key) || free <= 0) return false
+        known.add(key)
+        free--
+        return true
+      })
+    fit(ahead)
+    // What is on screen now and stays there keeps its place in the order.
+    this.screen = [...ahead, ...screen].filter(place => known.has(keyOf(place)))
+    this.edge = fit(edge)
     this.later = later
     this.areas = squaresAround(x, y)
     this.calmAt = Math.max(this.calmAt, Date.now() + CALM)
@@ -308,7 +325,7 @@ export class Tiles {
     return idle.map(({ retryAt }) => retryAt)
   }
 
-  /** Sets the size of the next requests by how long the last one for the screen took. */
+  /** Sets the size of the next requests by how long the last one for the screen or its edge took. */
   private adapt(took: number) {
     if (took > PACE.slow) this.pace = Math.max(PACE.least, this.pace / 2)
     else if (took < PACE.quick) this.pace = Math.min(1, this.pace * 2)

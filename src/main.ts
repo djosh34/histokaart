@@ -54,11 +54,13 @@ const NOTHING: Record<Shown['state'], string> = {
 
 /** Names the map on screen. A short addition says when the chosen one is not there yet. */
 function describe({ year, level, sheet, sheetYear, visible, state: progress }: Shown) {
-  setText('series', visible ? (sheet ? seriesOf(sheet) : seriesFor(year, level)) : NOTHING[progress])
+  // A map that is still on its way has its name already when the index knows the sheet.
+  const isNamed = visible || (progress === 'loading' && sheet)
+  setText('series', isNamed ? (sheet ? seriesOf(sheet) : seriesFor(year, level)) : NOTHING[progress])
   const coming = year === state.year ? 'laadt…' : `${state.year} laadt…`
   const addition = { loading: coming, failed: 'geen verbinding' }[progress as string]
   const note = [sheet && dateOf(sheet, sheetYear), addition].filter(Boolean).join(', ')
-  setText('note', visible ? note : '')
+  setText('note', isNamed ? note : '')
 }
 function setText(id: string, text: string) {
   const target = element(id)
