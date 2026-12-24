@@ -75,13 +75,19 @@ export function mountTimeline(
     set(year)
   }
 
-  /** Rolls to the year at a place on the screen. */
-  function pick(x: number) {
+  /** The year that comes under the red line when the tape moves this far. */
+  function yearAfter(dx: number): number {
+    return Math.min(LAST_YEAR, Math.max(FIRST_YEAR, Math.round(position - dx / YEAR_WIDTH)))
+  }
+
+  /** Rolls to the year at a place on the screen, and returns it. */
+  function pick(x: number): number {
     const { left, width } = band.getBoundingClientRect()
-    const picked = Math.round(position + (x - left - width / 2) / YEAR_WIDTH)
-    land(Math.min(LAST_YEAR, Math.max(FIRST_YEAR, picked)), 2 * LANDING)
+    const picked = yearAfter(left + width / 2 - x)
+    land(picked, 2 * LANDING)
+    return picked
   }
 
   new ResizeObserver(arrangeLabels).observe(band)
-  return { set, scrub, land, pick, stop }
+  return { set, scrub, land, pick, stop, yearAfter }
 }

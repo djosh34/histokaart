@@ -16,18 +16,22 @@ import {
 import type { Found, Place, Tiles } from './tiles.ts'
 
 export type Shown = {
-  /** The year of the map in the middle of the screen. It stays behind while the selected one loads. */
+  /** The year and level of the map on screen. It stays behind while another one loads. */
   year: number
-  /** Level and sheet of the selected year in the middle of the screen. The index does not know every sheet. */
   level: number
+  /** The sheet in the middle of the screen. The index does not know every sheet. */
   sheet?: Sheet
   /** The year in the index that tells which edition of that sheet it is. */
   sheetYear: number
   /** Whether there is any map on screen. */
   visible: boolean
-  /** How far the selected year is. */
+  /** How far the chosen map is, or what is in the middle of the screen when it is there. */
   state: Found['state']
 }
+
+/** The map of one year at one level. There is never more than one on screen, apart from a fade between two. */
+type Layer = { year: number; level: number }
+type Point = { x: number; y: number }
 
 /** Five levels past the finest image. Those are blurry, not blocked. */
 const MAX_ZOOM = 16
@@ -36,7 +40,21 @@ const AREA = { left: 13_000, right: 279_000, bottom: 306_000, top: 616_000 }
 /** Height of the timeline and the label, which cover the map. */
 const COVERED = 130
 /** Tiles around the screen that are ready to draw, and those that only go to the phone. */
-const EDGE = { ready: 1, later: 3 }
+const EDGE = { ready: 2, later: 4 }
+/** Levels to zoom out that are ready to draw. */
+const OUT = 3
+/** How long one map takes to turn into the next, and a tile that arrives late to appear. In milliseconds. */
+const FADE = 160
+/** Another map comes on screen when the choice has not changed for this long. Passing by a map does not show it. */
+const REST = 100
+/** A map that would not cover the screen this many levels further out makes way for the next one already. */
+const MARGIN = 0.4
+/** While the map moves, the request is for where it will be after this long. */
+const LEAD = 400
+/** How long a fast movement counts for that. */
+const MOMENTUM = 600
+/** What loads within this time needs no words. */
+const PATIENCE = 600
 /** Years to preload around the chosen one, nearest first. Many of them share their images. */
 const NEARBY = [1, -1, 2, -2, 3, -3, 5, -5, 10, -10, 20, -20]
 const PAPER = '#cfd4c6'
@@ -55,9 +73,26 @@ export function mountMap(
   let density = 1
   let frame = 0
   let fetching = 0
-  let fetchedYear = state.year
-  /** What is on screen. Older tiles stay in it until the map is whole again. */
-  let picture: Place[] = []
+  let fetchedAt = 0
+  /** Metres per millisecond, and when that was. */
+  let speed = { x: 0, y: 0, time: 0 }
+  let timer = 0
+  /** The map on screen. */
+  let shown: Layer | undefined
+  /** The map to show, and since when that is the choice. */
+  let goal: Layer | undefined
+  let goalSince = 0
+  /** Whether the label names the map on screen already. */
+  let isNamed = false
+  /** What the last request was for. */
+  let fetched: Layer | undefined
+  /** The year that the tape is rolling to. The ones it passes are not fetched or shown. */
+  let coming: number | undefined
+  let waitingSince = 0
+  /** Tiles that were missing or still appearing in the last frame, and since when they are there. */
+  let late = new Map<string, number | undefined>()
+  /** The map before, which fades away over the new one. */
+  let old: { layer: Layer; since: number } | undefined
 
   function resize() {
     width = canvas.clientWidth
@@ -65,13 +100,28 @@ export function mountMap(
     density = Math.min(3, devicePixelRatio || 1)
     canvas.width = Math.round(width * density)
     canvas.height = Math.round(height * density)
+    old = undefined
     draw()
     fetchSoon()
   }
 
   function pan(dx: number, dy: number) {
     const scale = metresPerPixel(state.zoom)
+    const time = performance.now()
+    const elapsed = Math.max(4, time - speed.time)
+    const [x, y] = [(-dx * scale) / elapsed, (dy * scale) / elapsed]
+    // Someone who flicks goes on in that direction, so a slower moment in between does not count at once.
+    const slower = Math.exp(-elapsed / MOMENTUM)
+    const isFaster = elapsed < REST && Math.hypot(x, y) > slower * Math.hypot(speed.x, speed.y)
+    speed = isFaster ? { x, y, time } : { x: speed.x * slower, y: speed.y * slower, time }
     move(state.x - dx * scale, state.y + dy * scale)
+  }
+
+  /** Where the middle of the screen will be in a moment. */
+  function ahead(): Point {
+    const still = performance.now() - speed.time
+    const lead = still < MOMENTUM ? LEAD * Math.exp(-still / MOMENTUM) : 0
+    return { x: state.x + speed.x * lead, y: state.y + speed.y * lead }
   }
 
   /** Keeps the place under (x, y) where it is. */
@@ -96,10 +146,10 @@ export function mountMap(
     fetchSoon()
   }
 
-  /** The tiles on screen at a zoom, middle first, with an edge of so many tiles around them. */
-  function cells(year: number, zoom = state.zoom, level = levelFor(zoom), edge = 0): Place[] {
-    const column = columnAt(state.x, level)
-    const row = rowAt(state.y, level)
+  /** The tiles on screen at a zoom, middle first, with an edge of so many tiles around them. `at` is the middle. */
+  function cells(year: number, zoom: number, level: number, edge = 0, at: Point = state): Place[] {
+    const column = columnAt(at.x, level)
+    const row = rowAt(at.y, level)
     const size = TILE * 2 ** (zoom - level)
     const ring = edge * Math.min(1, TILE / size)
     const [wide, high] = [width / 2 / size + ring, height / 2 / size + ring]
@@ -111,68 +161,84 @@ export function mountMap(
     return places.sort((a, b) => distance(a) - distance(b))
   }
 
-  /** Where the archive has no copy at this level yet, the finest coarser level it does have stands in. */
-  function bestLevel(place: Place): Place {
-    let best = place
-    while (best.level > 0 && tiles.lookup(best).state === 'absent') best = parent(best)
-    return best
+  /**
+   * The levels to ask for in a year, finest first, and how far the last one is: the map to show. A coarser level takes
+   * over as a whole where the archive has no copy yet, or where nothing can be fetched.
+   */
+  function choose(year: number) {
+    const levels = [levelFor(state.zoom)]
+    let states = statesOf({ year, level: levels[0]! })
+    let hasFailed = states.has('failed')
+    while (levels.at(-1)! > 0 && isUnusable(states)) {
+      levels.push(levels.at(-1)! - 1)
+      states = statesOf({ year, level: levels.at(-1)! })
+      hasFailed ||= states.has('failed')
+    }
+    return { levels, map: { year, level: levels.at(-1)! }, states, hasFailed }
   }
 
-  function progress(places: Place[]): Found['state'] {
-    const states = new Set(places.map(place => tiles.find(bestLevel(place)).state))
-    return (
-      (['loading', 'failed', 'ready', 'gap', 'absent'] as const).find(state => states.has(state)) ?? 'loading'
-    )
+  function statesOf({ year, level }: Layer): Set<Found['state']> {
+    return new Set(cells(year, state.zoom, level).map(place => tiles.find(place).state))
   }
+
+  const isUnusable = (states: Set<Found['state']>) =>
+    states.has('absent') || (states.has('failed') && !states.has('ready') && !states.has('loading'))
 
   function fetchNow() {
     clearTimeout(fetching)
     fetching = 0
-    fetchedYear = state.year
-    const { year, zoom } = state
-    const level = levelFor(zoom)
-    // A few coarse tiles of the surroundings fill the screen when someone zooms out.
-    const coarse = level > 3 ? cells(year, zoom - 2.5, Math.max(0, level - 4)) : []
-    const edge = [...coarse, ...cells(year, zoom, level, EDGE.ready).flatMap(withFallbacks)]
-    tiles.want(cells(year).flatMap(withFallbacks), edge, nextViews(), state.x, state.y)
-  }
-
-  /** Where the archive has no copy yet, or the bucket cannot be reached, a coarser map stands in. */
-  function withFallbacks(place: Place): Place[] {
-    const list = [place]
-    const isMissing = (place: Place) => ['absent', 'failed'].includes(tiles.find(place).state)
-    for (let last = place; last.level > 0 && isMissing(last); list.push(last)) last = parent(last)
-    return list
+    fetchedAt = performance.now()
+    const { zoom } = state
+    const year = coming ?? state.year
+    const { levels, map } = choose(year)
+    const { level } = map
+    fetched = map
+    const next = ahead()
+    const between = { x: (state.x + next.x) / 2, y: (state.y + next.y) / 2 }
+    const out = Array.from({ length: Math.min(OUT, level) }, (_, i) =>
+      cells(year, zoom - i - 1, level - i - 1, 1, next),
+    )
+    tiles.want(
+      // What comes on screen goes first. What is there now may be gone when it arrives.
+      [between, next, state].flatMap(at => levels.flatMap(level => cells(year, zoom, level, 0, at))),
+      [...cells(year, zoom, level, EDGE.ready, next), ...out.flat()],
+      nextViews(year, level),
+      next.x,
+      next.y,
+    )
+    // Look again until this is about the place itself.
+    if (next.x !== state.x || next.y !== state.y) fetchSoon()
   }
 
   /** Where someone can go from here: further along, in, out, or to another year. */
-  function nextViews(): Place[] {
-    const { year, zoom } = state
-    const level = levelFor(zoom)
+  function nextViews(year: number, level: number): Place[] {
+    const { zoom } = state
     const views = [cells(year, zoom, level, EDGE.later)]
     if (level < MAX_LEVEL) views.push(cells(year, zoom, level + 1))
     if (level > 0) views.push(cells(year, zoom - 1, level - 1, EDGE.ready))
     for (const step of NEARBY)
-      if (year + step >= FIRST_YEAR && year + step <= LAST_YEAR) views.push(cells(year + step))
-    return views.flat().map(bestLevel)
+      if (year + step >= FIRST_YEAR && year + step <= LAST_YEAR) views.push(cells(year + step, zoom, level))
+    return views.flat()
   }
 
-  /** While the map moves this runs a few times a second, and not at all during a fast flick. */
+  /** While the map moves this runs some ten times a second. */
   function fetchSoon() {
-    if (fetching) return
-    const from = { ...state }
-    fetching = window.setTimeout(() => {
-      fetching = 0
-      const travelled = Math.hypot(state.x - from.x, state.y - from.y) / metresPerPixel(state.zoom)
-      if (travelled > 240) fetchSoon()
-      else fetchNow()
-    }, 120)
+    fetching ||= window.setTimeout(fetchNow, fetchedAt + REST - performance.now())
   }
 
   /** The year or the view is final for now, so get what is missing. */
   function commit() {
+    if (coming === state.year) coming = undefined
+    // The tape is still rolling, and that year was asked for already.
+    if (coming !== undefined) return
     fetchNow()
     redraw()
+  }
+
+  /** The tape rolls to this year, so get it already. */
+  function expect(year: number | undefined) {
+    coming = year
+    if (year !== undefined) fetchNow()
   }
 
   function redraw() {
@@ -181,86 +247,145 @@ export function mountMap(
 
   function draw() {
     cancelAnimationFrame(frame)
+    clearTimeout(timer)
     frame = 0
     if (!width || !height) return
-    const places = cells(state.year)
-    const arriving = progress(places)
-    const fresh = places.filter(isReady)
-    // Until the map is whole, the tiles from before stay where nothing new has arrived.
-    const taken = new Set(fresh.map(positionOf))
-    const before = picture.filter(place => isOnScreen(place) && !taken.has(positionOf(place)))
-    picture = arriving === 'loading' || arriving === 'failed' ? [...before, ...fresh] : places
+    const now = performance.now()
+    const { map: wanted, states, hasFailed } = choose(state.year)
+    if (!isSame(wanted, goal)) {
+      goal = wanted
+      goalSince = now
+    }
+    const isLoading = states.has('loading')
+    const isLost = isUnusable(states)
+    const isPassing = coming !== undefined && coming !== state.year
+    if (!isSame(wanted, shown)) {
+      const kept = shown && !tooFine(shown) ? coverage(shown) : 0
+      // Soon the map on screen may no longer cover it. The fade has to be over by then.
+      const isShort = kept < 1 || coverage(shown!, state.zoom - MARGIN) < 1
+      const rested = now - goalSince
+      // The next map waits until it is whole and the choice rests. On a slow line it takes over sooner from a map that
+      // left most of the screen empty.
+      const isReady = isLoading
+        ? rested >= PATIENCE && kept < 0.5 && coverage(wanted) > kept
+        : rested >= REST || isShort
+      // Nothing changes while the tape is still rolling to another year.
+      const isFree = !isPassing || !shown
+      if (isFree && !kept) show(wanted)
+      else if (isFree && isReady && !isLost && !old) show(wanted, now)
+    }
 
-    const missing = places.filter(place => !isGap(place) && tiles.find(place).state !== 'ready')
-    const coarser = missing.map(coarserOf)
-    // A picture that shrank to a stamp in the middle goes away when a coarser map already covers the screen.
-    const isStamp = (place: Place) => place.level > places[0]!.level && coarser.every(Boolean)
-    const under = [...coarser, ...before.filter(place => !isStamp(place)).map(bestLevel)].filter(
-      place => !!place,
-    )
-    // Coarse to fine, because a coarse tile also covers the places of finer ones. Without a connection a coarse map of
-    // the chosen year comes over a sharp one of another year.
-    const rank = (place: Place) => (arriving === 'failed' && place.year !== state.year ? -1 : place.level)
-    under.sort((a, b) => rank(a) - rank(b))
     drawGrid()
-    drawInside(missing, under)
-    for (const place of places) drawTile(place)
+    const isMoving = drawLayer(now)
+    if (old) drawOld(now)
+    if (isMoving || old) redraw()
 
-    // The label names what lies in the middle. For a year that is still on its way, that is the map that will.
-    const middle = places[0]!
-    const top = tiles.find(middle).state === 'ready' || isGap(middle) ? middle : under.findLast(isInMiddle)
-    const year = top?.year ?? state.year
-    const named = bestLevel(top && year === state.year ? top : middle)
-    const visible = fresh.length > 0 || under.length > 0
-    const { level } = named
-    const sheetIn = (when: number) => sheetAt(tiles.sheets(state.x, state.y), when, level, state.x, state.y)
-    const sheetYear = indexYear(state.year, level, when => tiles.firstYear({ ...named, year: when }))
-    // The index has holes, so it may know the sheet only from a later year on.
-    const sheet = sheetIn(sheetYear) ?? sheetIn(state.year)
-    onShown({ year, level, sheet, sheetYear, visible, state: arriving })
+    const isWaiting = isLoading || !isSame(wanted, shown)
+    if (!isWaiting || isLost) waitingSince = 0
+    else waitingSince ||= now
+    const isLong = isWaiting && now - Math.max(waitingSince, goalSince) >= PATIENCE
+    if ((isWaiting && !isLost) || now - goalSince < REST)
+      timer = window.setTimeout(redraw, isLong ? PATIENCE : REST)
+    name(hasFailed, isLong)
     // What arrived or failed can call for images or coarser levels that were unknown at the last request.
-    if (['loading', 'failed'].includes(arriving) && fetchedYear === state.year) fetchSoon()
+    if ((isLoading || isLost || !isSame(wanted, fetched)) && now - goalSince >= REST && !isPassing)
+      fetchSoon()
   }
 
-  const isReady = (place: Place) => tiles.find(bestLevel(place)).state === 'ready'
-  const isGap = (place: Place) => tiles.find(bestLevel(place)).state === 'gap'
-
-  /** The nearest coarser tile in memory, or the tile itself. A gap in the source has none: it stays a gap. */
-  function coarserOf(place: Place): Place | undefined {
-    let above = bestLevel(place)
-    if (isGap(place)) return
-    while (above.level > 0 && tiles.find(above).state !== 'ready') above = parent(above)
-    return tiles.find(above).state === 'ready' ? above : undefined
+  /** Brings a map on screen, with a fade when `since` says when it starts. */
+  function show(layer: Layer, since?: number) {
+    old = shown && since !== undefined ? { layer: shown, since } : undefined
+    shown = layer
+    late = new Map()
+    isNamed = false
   }
 
-  function isOnScreen(place: Place): boolean {
-    const [left, top, right, bottom] = edges(place)
-    return isReady(place) && left < canvas.width && top < canvas.height && right > 0 && bottom > 0
+  /** The part of the screen that a map covers, or 0 without a single image. A gap in the source counts as covered. */
+  function coverage({ year, level }: Layer, zoom = state.zoom): number {
+    const size = TILE * 2 ** (zoom - level)
+    const left = columnAt(state.x, level) - width / 2 / size
+    const top = rowAt(state.y, level) - height / 2 / size
+    const overlap = (from: number, length: number) => Math.min(from + length, 1) - Math.max(from, 0)
+    let covered = 0
+    let hasImage = false
+    for (const place of cells(year, zoom, level)) {
+      const { state } = tiles.find(place)
+      hasImage ||= state === 'ready'
+      if (state === 'ready' || state === 'gap')
+        covered +=
+          overlap(((place.column - left) * size) / width, size / width) *
+          overlap(((place.row - top) * size) / height, size / height)
+    }
+    // Adding parts up is not exact.
+    return hasImage ? Math.round(covered * 1000) / 1000 : 0
   }
 
-  function isInMiddle(place: Place): boolean {
-    const [left, top, right, bottom] = edges(place)
-    const [x, y] = [canvas.width / 2, canvas.height / 2]
-    return left <= x && x < right && top <= y && y < bottom
+  /** Zoomed out this far, the map on screen would be a stamp of a great many tiles. */
+  const tooFine = ({ level }: Layer) => level - levelFor(state.zoom) > OUT
+
+  /** Draws the map on screen, and the grid where it has no tiles. Returns whether a tile is still appearing. */
+  function drawLayer(now: number): boolean {
+    const next: typeof late = new Map()
+    for (const place of cells(shown!.year, state.zoom, shown!.level)) {
+      const key = `${place.row}/${place.column}`
+      const { state } = tiles.find(place)
+      if (state !== 'ready') {
+        if (state !== 'gap') next.set(key, undefined)
+        continue
+      }
+      const since = late.has(key) ? (late.get(key) ?? now) : Number.NEGATIVE_INFINITY
+      if (now - since < FADE) next.set(key, since)
+      context.globalAlpha = Math.min(1, (now - since) / FADE)
+      drawTile(place)
+    }
+    context.globalAlpha = 1
+    late = next
+    return [...late.values()].some(since => since !== undefined)
   }
 
-  /** Draws `under` only where `places` are. Coarse tiles are drawn whole, so no edges show inside them. */
-  function drawInside(places: Place[], under: Place[]) {
-    if (!places.length) return
+  /** The map before, fainter in every frame. Where it has no tiles it was the grid that showed. */
+  function drawOld(now: number) {
+    const { layer, since } = old!
+    const part = (now - since) / FADE
+    if (part >= 1 || tooFine(layer)) {
+      old = undefined
+      return
+    }
     context.save()
     context.beginPath()
-    for (const place of places) {
-      const [left, top, right, bottom] = edges(place)
-      context.rect(left, top, right - left, bottom - top)
+    for (const place of cells(layer.year, state.zoom, layer.level)) {
+      if (tiles.find(place).state === 'ready') {
+        context.globalAlpha = 1 - part
+        drawTile(place)
+      } else {
+        const [left, top, right, bottom] = edges(place)
+        context.rect(left, top, right - left, bottom - top)
+      }
     }
     context.clip()
-    const drawn = new Set<string>()
-    for (const place of under) {
-      const key = `${place.year} ${positionOf(place)}`
-      if (!drawn.has(key)) drawTile(place)
-      drawn.add(key)
-    }
+    drawGrid(1 - part)
     context.restore()
+  }
+
+  /** Tells which map is in the middle of the screen, and when the wait for it or for another one gets long. */
+  function name(hasFailed: boolean, isLong: boolean) {
+    const { year, level } = shown!
+    const places = cells(year, state.zoom, level)
+    const middle = tiles.find(places[0]!).state
+    const visible = places.some(place => tiles.find(place).state === 'ready')
+    const sheets = tiles.sheets(state.x, state.y)
+    const sheetIn = (when: number) => sheetAt(sheets ?? [], when, level, state.x, state.y)
+    const sheetYear = indexYear(year, level, when => tiles.firstYear({ ...places[0]!, year: when }))
+    // The index has holes, so it may know the sheet only from a later year on.
+    const sheet = sheetIn(sheetYear) ?? sheetIn(year)
+    // While the middle is on its way, or lies in a gap in the map around it, the label keeps what it says.
+    const isUnclear =
+      middle === 'loading' || (visible && (!sheets || (middle === 'gap' && !sheet && isNamed)))
+    if (isUnclear && !hasFailed && !isLong) return
+    isNamed = true
+    const isLoading = isLong && (middle === 'loading' || !isSame(shown!, goal))
+    const progress = hasFailed ? 'failed' : isLoading ? 'loading' : middle
+    onShown({ year, level, sheet, sheetYear, visible, state: progress })
   }
 
   function drawTile(place: Place) {
@@ -290,13 +415,19 @@ export function mountMap(
     screenY(row + 1, level),
   ]
 
-  const screenX = (column: number, level: number) =>
-    Math.round((width / 2 + (column - columnAt(state.x, level)) * TILE * 2 ** (state.zoom - level)) * density)
-  const screenY = (row: number, level: number) =>
-    Math.round((height / 2 + (row - rowAt(state.y, level)) * TILE * 2 ** (state.zoom - level)) * density)
+  // Rounded apart from the position of the screen, so that a tile keeps its size while the map moves.
+  const screenX = (column: number, level: number) => {
+    const size = TILE * 2 ** (state.zoom - level) * density
+    return Math.round(column * size) - Math.round(columnAt(state.x, level) * size - canvas.width / 2)
+  }
+  const screenY = (row: number, level: number) => {
+    const size = TILE * 2 ** (state.zoom - level) * density
+    return Math.round(row * size) - Math.round(rowAt(state.y, level) * size - canvas.height / 2)
+  }
 
   /** The squares that show wherever there is no map. They follow the tile edges at every zoom. */
-  function drawGrid() {
+  function drawGrid(alpha = 1) {
+    context.globalAlpha = alpha
     context.fillStyle = PAPER
     context.fillRect(0, 0, canvas.width, canvas.height)
     const level = Math.round(state.zoom + 0.3) + 3
@@ -308,11 +439,11 @@ export function mountMap(
       row: rowAt(state.y, level) - height / 2 / step,
     }
     for (let c = Math.ceil(first.column); (c - first.column) * step < width; c++) {
-      context.globalAlpha = c % 4 ? 0.22 : 0.5
+      context.globalAlpha = alpha * (c % 4 ? 0.22 : 0.5)
       context.fillRect(Math.round((c - first.column) * step * density), 0, line, canvas.height)
     }
     for (let r = Math.ceil(first.row); (r - first.row) * step < height; r++) {
-      context.globalAlpha = r % 4 ? 0.22 : 0.5
+      context.globalAlpha = alpha * (r % 4 ? 0.22 : 0.5)
       context.fillRect(0, Math.round((r - first.row) * step * density), canvas.width, line)
     }
     context.globalAlpha = 1
@@ -327,14 +458,8 @@ export function mountMap(
   new ResizeObserver(resize).observe(canvas)
   resize()
   commit()
-  return { pan, zoom, commit, redraw, resume }
+  return { pan, zoom, commit, expect, redraw, resume }
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
-const positionOf = ({ level, row, column }: Place) => `${level}/${row}/${column}`
-const parent = ({ year, level, row, column }: Place): Place => ({
-  year,
-  level: level - 1,
-  row: row >> 1,
-  column: column >> 1,
-})
+const isSame = (a: Layer, b?: Layer) => a.year === b?.year && a.level === b.level

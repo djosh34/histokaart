@@ -80,6 +80,9 @@ button {
   font-weight: 600;
   line-height: 20px;
 }
+#label:has(#series:empty) {
+  display: none;
+}
 #note {
   display: block;
   padding-bottom: 1px;

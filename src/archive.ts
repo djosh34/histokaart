@@ -36,7 +36,7 @@ export class Archive {
     const pack = head && tablesOf(head)
     if (!pack) throw new Error('Short pack')
     store(name, head!)
-    return pack
+    return { ...pack, isNew: true }
   }
 
   /** An image that is on the phone. Undefined when it is not, or when it is damaged. */

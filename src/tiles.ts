@@ -1,8 +1,8 @@
 /** Fetches tables and images, and keeps in memory what the screen needs. The map says what it wants, now and later. */
 import { type Archive, decode, TIMEOUT } from './archive.ts'
-import { BLOCK, columnAt, rowAt, type Sheet } from './catalog.ts'
+import { BLOCK, columnAt, metresPerPixel, rowAt, type Sheet, TILE } from './catalog.ts'
 import { firstYearOf, imageIn, type Pack } from './pack.ts'
-import { isStored } from './store.ts'
+import { inTime, isStored } from './store.ts'
 
 /** `gap`: the source has no map here. `absent`: not in the archive yet. `failed`: could not be fetched, will retry. */
 type Missing = { state: 'loading' | 'failed' | 'gap' | 'absent' }
@@ -33,8 +33,10 @@ const REST = 10_000
  * together is faster. Smaller requests show something sooner, larger ones get more to the phone.
  */
 const TOGETHER = { now: { gap: 100_000, size: 250_000 }, later: { gap: 300_000, size: 600_000 } }
-/** Decoded images take 256 kB each. A phone screen with its edge needs about 40. */
-const KEEP_IMAGES = 300
+/** After a request that took longer than `slow`, the next ones are half as large. After a quick one they grow again. */
+const PACE = { quick: 300, slow: 700, least: 1 / 8 }
+/** Decoded images take 256 kB each. A phone screen with its edge and the levels to zoom out needs about 200. */
+const KEEP_IMAGES = 400
 /** Tables take about 40 kB each. */
 const KEEP_PACKS = 300
 /** The sheets are stored by squares of 8 by 8 tiles at this level. */
@@ -45,13 +47,18 @@ export class Tiles {
   private packs = new Map<string, PackEntry>()
   private squares = new Map<string, Entry<Sheet[]>>()
   private images = new Map<string, ImageBitmap>()
+  /** How many images stay in memory. More than usual on a very large screen. */
+  private room = KEEP_IMAGES
   private screen: Place[] = []
   private edge: Place[] = []
   private later: Place[] = []
-  private square = ''
+  /** Where to get the sheets: around the middle of the screen, and then the squares next to it. */
+  private areas: string[] = []
   private calmAt = 0
   private running = new Set<Run>()
   private timer = 0
+  /** The part of the normal size that requests have on this connection. */
+  private pace = 1
   private changed: () => void
 
   constructor(archive: Archive, changed: () => void) {
@@ -60,7 +67,7 @@ export class Tiles {
   }
 
   /** Which image belongs to a place, or why there is none. Never starts a request. */
-  lookup(place: Place): Missing | { state: 'known'; picture: Picture } {
+  private lookup(place: Place): Missing | { state: 'known'; picture: Picture } {
     const name = nameOf(place)
     const entry = this.packs.get(name)
     const pack = entry?.value
@@ -68,13 +75,24 @@ export class Tiles {
     if (typeof pack === 'string') return { state: pack }
     const number = imageIn(pack, place.row, place.column, place.year)
     if (number === undefined) return { state: 'gap' }
-    entry!.pictures ??= new Map()
-    let picture = entry!.pictures.get(number)
+    return { state: 'known', picture: this.pictureOf(entry!, name, pack, number) }
+  }
+
+  private pictureOf(entry: PackEntry, name: string, pack: Pack, number: number): Picture {
+    entry.pictures ??= new Map()
+    let picture = entry.pictures.get(number)
     if (!picture) {
-      picture = { ...task(), key: `${name}/${number}`, name, pack, number }
-      entry!.pictures.set(number, picture)
+      picture = {
+        ...task(),
+        key: `${name}/${number}`,
+        name,
+        pack,
+        number,
+        on: pack.isNew ? 'bucket' : undefined,
+      }
+      entry.pictures.set(number, picture)
     }
-    return { state: 'known', picture }
+    return picture
   }
 
   find(place: Place): Found {
@@ -96,9 +114,10 @@ export class Tiles {
     return firstYearOf(pack, row, column, year)
   }
 
-  /** The sheets around a place, as far as they are known. */
-  sheets(x: number, y: number): Sheet[] {
-    return this.squares.get(squareAt(x, y))?.value ?? []
+  /** The sheets around a place. Undefined until they are here. */
+  sheets(x: number, y: number): Sheet[] | undefined {
+    const square = this.squares.get(squareAt(x, y))
+    return square?.value ?? (square?.failures ? [] : undefined)
   }
 
   /**
@@ -107,9 +126,12 @@ export class Tiles {
    */
   want(screen: Place[], edge: Place[], later: Place[], x: number, y: number) {
     this.screen = screen
-    this.edge = edge
+    // What does not fit in memory next to the screen, and the map before it, would push the rest out again and again.
+    const onScreen = new Set(screen.map(keyOf))
+    this.room = Math.max(KEEP_IMAGES, 3 * onScreen.size)
+    this.edge = edge.filter(place => !onScreen.has(keyOf(place))).slice(0, this.room - 2 * onScreen.size)
     this.later = later
-    this.square = squareAt(x, y)
+    this.areas = squaresAround(x, y)
     this.calmAt = Math.max(this.calmAt, Date.now() + CALM)
     this.dropPacks()
     this.pump()
@@ -131,12 +153,10 @@ export class Tiles {
     const now = Date.now()
     const due: number[] = []
     if (this.isLoading(this.screen)) this.cancelStale(due)
-    if (this.show(this.screen, PARALLEL, due))
-      due.push(
-        this.load(this.squares, this.square, PARALLEL, signal => this.archive.sheets(this.square, signal)),
-      )
+    if (this.show(this.screen, PARALLEL, due)) this.loadSheets(this.areas.slice(0, 1), PARALLEL, due)
     // The rest starts when the screen is there. On a slow connection it would only take bandwidth away.
     if (!this.isLoading(this.screen)) {
+      this.loadSheets(this.areas, PARALLEL_LATER, due)
       this.show(this.edge, PARALLEL_LATER, due)
       // Without a connection there is nothing to preload.
       if (this.isDone([...this.screen, ...this.edge])) {
@@ -172,6 +192,11 @@ export class Tiles {
       if (Date.now() - since > STALE) abort.abort()
       else due.push(since + STALE + 1)
     }
+  }
+
+  private loadSheets(areas: string[], limit: number, due: number[]) {
+    for (const area of areas)
+      due.push(this.load(this.squares, area, limit, signal => this.archive.sheets(area, signal)))
   }
 
   private preload(due: number[]) {
@@ -251,26 +276,30 @@ export class Tiles {
     if (pictures.some(({ on }) => !on)) return []
     const idle = pictures.filter(({ busy, on }) => !busy && on === 'bucket')
     const ready = idle.filter(({ retryAt }) => retryAt <= Date.now())
-    for (const range of rangesOf(ready, show ? TOGETHER.now : TOGETHER.later)) {
+    for (const range of rangesOf(ready, show ? TOGETHER.now : TOGETHER.later, this.pace)) {
       if (this.running.size >= limit) break
       const { name, pack, number: first } = range[0]!
       const last = range.at(-1)!.number
       const work = async (signal: AbortSignal) => {
-        const files = await this.archive.fetch(name, pack, first, last, signal).catch(error => {
-          // Look on the phone again before the next try: its storage may only have been slow.
-          for (const picture of range) picture.on = undefined
-          throw error
-        })
+        const since = Date.now()
+        const files = await this.archive
+          .fetch(name, pack, first, last, signal)
+          .catch(error => {
+            // Look on the phone again before the next try: its storage may only have been slow.
+            for (const picture of range) picture.on = undefined
+            throw error
+          })
+          .finally(() => show && this.adapt(Date.now() - since))
         // What lies in between came along. It belongs to a place or a year nearby.
-        for (const number of files.keys()) {
-          const picture = this.packs.get(name)?.pictures?.get(number)
-          if (picture) picture.on = 'phone'
-        }
+        const entry = this.packs.get(name)
+        if (entry) for (const number of files.keys()) this.pictureOf(entry, name, pack, number).on = 'phone'
         await Promise.all(
           range.map(async picture => {
             const file = files.get(picture.number)
             if (!file) throw new Error('Not an image')
-            if (show) this.keep(picture, await decode(file))
+            const image = show && (await inTime(decode(file)))
+            if (image) this.keep(picture, image)
+            else if (show) throw new Error('Not decoded')
           }),
         )
       }
@@ -279,10 +308,16 @@ export class Tiles {
     return idle.map(({ retryAt }) => retryAt)
   }
 
+  /** Sets the size of the next requests by how long the last one for the screen took. */
+  private adapt(took: number) {
+    if (took > PACE.slow) this.pace = Math.max(PACE.least, this.pace / 2)
+    else if (took < PACE.quick) this.pace = Math.min(1, this.pace * 2)
+  }
+
   private keep({ key }: Picture, image: ImageBitmap) {
     this.images.set(key, image)
     for (const [oldest, image] of this.images) {
-      if (this.images.size <= KEEP_IMAGES) break
+      if (this.images.size <= this.room) break
       image.close()
       this.images.delete(oldest)
     }
@@ -331,7 +366,11 @@ export class Tiles {
 }
 
 /** Puts images of a pack that lie close together in one list. The most important list comes first. */
-function rangesOf(pictures: Picture[], { gap, size }: { gap: number; size: number }): Picture[][] {
+function rangesOf(
+  pictures: Picture[],
+  { gap, size }: { gap: number; size: number },
+  pace: number,
+): Picture[][] {
   const order = new Map(pictures.map((picture, i) => [picture, i]))
   const sorted = pictures.toSorted((a, b) =>
     a.name === b.name ? a.number - b.number : a.name < b.name ? -1 : 1,
@@ -346,8 +385,8 @@ function rangesOf(pictures: Picture[], { gap, size }: { gap: number; size: numbe
       first?.name === name &&
       !first.failures &&
       !picture.failures &&
-      pack.offsets[number]! - pack.offsets[last!.number + 1]! <= gap &&
-      pack.offsets[number + 1]! - pack.offsets[first.number]! <= size
+      pack.offsets[number]! - pack.offsets[last!.number + 1]! <= gap * pace &&
+      pack.offsets[number + 1]! - pack.offsets[first.number]! <= size * pace
     if (isNear) range!.push(picture)
     else ranges.push([picture])
   }
@@ -355,7 +394,14 @@ function rangesOf(pictures: Picture[], { gap, size }: { gap: number; size: numbe
   return ranges.sort((a, b) => rank(a) - rank(b))
 }
 
+const keyOf = ({ year, level, row, column }: Place) => `${year}/${level}/${row}/${column}`
 const task = (): Task => ({ busy: false, failures: 0, retryAt: 0 })
 const blockAt = (row: number, column: number) => `${Math.floor(row / BLOCK)}-${Math.floor(column / BLOCK)}`
 const nameOf = ({ level, row, column }: Place) => `${level}/${blockAt(row, column)}`
 const squareAt = (x: number, y: number) => blockAt(rowAt(y, SHEET_LEVEL), columnAt(x, SHEET_LEVEL))
+/** The square at a place and those that are at most half a square away. */
+const squaresAround = (x: number, y: number) => {
+  const half = (BLOCK * TILE * metresPerPixel(SHEET_LEVEL)) / 2
+  const steps = [0, -half, half]
+  return [...new Set(steps.flatMap(dy => steps.map(dx => squareAt(x + dx, y + dy))))]
+}
