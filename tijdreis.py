@@ -600,9 +600,10 @@ def check(esri, bucket, progress, samples=1000):
           f'{Counter(gap[:2] for gap in gaps).most_common(20)}', flush=True)
     if lost:
         progress.path.with_name('missing.json').write_bytes(encode(lost))
+        # First of all, because a missing tile can be the reason that maps below it were skipped.
+        raise Stop(f'Esri has {len(lost)} tiles that the archive lacks. They are in missing.json, for --repair')
     require(all(good), 'A stored image differs from Esri')
     require(all(empty), f'Skipped maps at {[p for p, ok in zip(places, empty) if not ok][:20]}')
-    require(not lost, f'Esri has {len(lost)} tiles that the archive lacks. They are in missing.json, for --repair')
     bucket.put(ROOT + 'manifest.json', encode(dict(
         services=SERVICES, counts=counts, packs=len(objects), gaps=gaps,
         count_order=['absent', 'skipped', 'transparent', 'white', 'image'])), **JSON)

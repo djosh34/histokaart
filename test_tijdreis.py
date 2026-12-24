@@ -168,7 +168,10 @@ class Copy(unittest.TestCase):
         places = self.find()
         with patch.object(t.Progress, 'add', side_effect=t.Stop('power cut')), self.assertRaisesRegex(t.Stop, 'cut'):
             t.repair(self.esri, self.bucket, self.progress, places)
+        self.esri.hiccups[2, 2, 145, 146] = 1   # another 404 must not remove the map that was just found
         t.repair(self.esri, self.bucket, self.progress, places)
+        self.esri.hiccups.clear()
+        self.assertEqual(self.lookup(2, 2, 145, 146), self.esri.tile(2, 2, 145, 146))
         t.check(self.esri, self.bucket, self.progress, samples=5)
 
     def test_repair_changes_nothing_when_esri_still_answers_404(self):
@@ -270,14 +273,15 @@ class Copy(unittest.TestCase):
         tile = self.esri.tile
         with patch.object(t, 'SHARED_LEVELS', 0):
             self.run_copy()
-            with patch.object(self.esri, 'tile', lambda s, *p: b'\xff\xd8map' if s == 3 else tile(s, *p)), \
+            with patch.object(self.esri, 'tile', lambda s, z, *p: b'\xff\xd8map' if s == 3 and z else tile(s, z, *p)), \
                     self.assertRaisesRegex(t.Stop, 'Skipped maps'):
                 t.check(self.esri, self.bucket, self.progress, samples=50)
         self.assertNotIn('tiles/v1/manifest.json', self.bucket.files)
 
     def test_check_finds_a_changed_image(self):
         self.run_copy()
-        with patch.object(self.esri, 'tile', lambda *p: b'\xff\xd8map'), \
+        tile = self.esri.tile
+        with patch.object(self.esri, 'tile', lambda *p: tile(*p) and b'\xff\xd8map'), \
                 self.assertRaisesRegex(t.Stop, 'differs'):
             t.check(self.esri, self.bucket, self.progress, samples=50)
 
