@@ -28,7 +28,7 @@ A pack starts with tables that say which image each of its 64 tiles shows in eve
 
 The screen shows one map at a time: one year at one level. The next one waits until it covers the screen, and then they fade. What is missing shows the grid, never another map.
 
-The app loads in stages. First the screen, and where it is moving to. Then two tiles around it and three levels to zoom out, ready to draw. When those are there too and the map is at rest, it preloads to the phone: four tiles around, the next level in, one level out, and twelve nearby years.
+The app loads in stages. First the screen, and where it is moving to. Then two tiles around it and three levels to zoom out, ready to draw, or as much of that as fits in memory on a wide screen. When those are there too and the map is at rest, it preloads to the phone: four tiles around, the next level in, one level out, and twelve nearby years.
 
 Nothing in the app runs on a third-party package. The icons in `public/` are drawn from `icon.svg`.
 

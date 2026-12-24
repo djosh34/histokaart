@@ -269,10 +269,10 @@ export function mountMap(
       const isReady = isLoading
         ? rested >= PATIENCE && kept < 0.5 && coverage(wanted) > kept
         : rested >= REST || isShort
-      if (isPassing && shown) {
-        // The tape is still rolling to another year.
-      } else if (!kept) show(wanted)
-      else if (isReady && !isLost && !old) show(wanted, now)
+      // Nothing changes while the tape is still rolling to another year.
+      const isFree = !isPassing || !shown
+      if (isFree && !kept) show(wanted)
+      else if (isFree && isReady && !isLost && !old) show(wanted, now)
     }
 
     drawGrid()
