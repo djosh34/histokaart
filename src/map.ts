@@ -23,7 +23,7 @@ export type Shown = {
   sheet?: Sheet
   /** The year in the index that tells which edition of that sheet it is. */
   sheetYear: number
-  /** Whether there is any map on screen. */
+  /** Whether there is a map to name: one on screen, and no gap in the middle. */
   visible: boolean
   /** How far the chosen map is, or what is in the middle of the screen when it is there. */
   state: Found['state']
@@ -389,8 +389,8 @@ export function mountMap(
     const middle = tiles.find(places[0]!).state
     // A strip behind the timeline is not a map on screen.
     const bottom = (height - COVERED) * density
-    const isOnScreen = (place: Place) => place === places[0] || edges(place)[1] < bottom
-    const visible = places.some(place => isOnScreen(place) && tiles.find(place).state === 'ready')
+    const isShown = (place: Place) => edges(place)[1] < bottom && tiles.find(place).state === 'ready'
+    const visible = middle === 'ready' || places.some(isShown)
     const sheets = tiles.sheets(state.x, state.y)
     const sheetIn = (when: number) => sheetAt(sheets ?? [], when, level, state.x, state.y)
     const sheetYear = indexYear(year, level, when => tiles.firstYear({ ...places[0]!, year: when }))
