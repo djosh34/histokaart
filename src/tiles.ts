@@ -20,7 +20,7 @@ type Picture = Task & { key: string; name: string; pack: Pack; number: number; o
 
 /** Browsers open six connections to a host. */
 const PARALLEL = 6
-/** Everything outside the screen leaves connections free, so that a new screen never waits for one. */
+/** What is only for later leaves connections free, so that a new screen never waits for one. */
 const PARALLEL_LATER = 3
 /** A normal request ends within this time. An older one makes room for the screen. */
 const STALE = 1000
@@ -174,7 +174,8 @@ export class Tiles {
     // The rest starts when the screen is there. On a slow connection it would only take bandwidth away.
     if (!this.isLoading(this.screen)) {
       this.loadSheets(this.areas, PARALLEL_LATER, due)
-      this.show(this.edge, PARALLEL_LATER, due)
+      // On a quick line these take no time, and someone may zoom out at once.
+      this.show(this.edge, this.pace === 1 ? PARALLEL : PARALLEL_LATER, due)
       // Without a connection there is nothing to preload.
       if (this.isDone([...this.screen, ...this.edge])) {
         due.push(this.calmAt)
