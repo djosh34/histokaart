@@ -56,7 +56,7 @@ The key is part of the page it serves. Anyone who can open the site can read the
 
 ## Fill the archive
 
-The bucket is filled by two Python programs without third-party packages. The app does not use them. The images are private and never belong in this repository. Run the offline tests with `python3 -B -m unittest`.
+`tijdreis.py` fills the bucket with tiles. `archive.py` fetched the PDOK packages, which came over from the former US bucket. Both are Python without third-party packages, and the app does not use them. The images are private and never belong in this repository. Run the offline tests with `python3 -B -m unittest`.
 
 ### Tiles
 
@@ -107,7 +107,7 @@ sudo systemd-run --collect --unit=histokaart-tijdreis --uid="$(id -un)" -p Worki
   /usr/bin/python3 -B -u tijdreis.py
 ```
 
-The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or Scaleway does not answer, or when Esri replaces a bundle during the copy. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Add `--check` when the copy is complete. It compares the bucket with the tables, checks the storage class of every object, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest.
+The same command resumes after a stop or a reboot. The service restarts by itself only when Esri or Scaleway does not answer, or when Esri replaces a bundle during the copy. Other stops, such as a refusal by Esri or the storage limit, need a person. Finished packs are in `~/.local/share/histokaart/tijdreis/progress.db`. Keep that file. Reading it makes the copier wait, and after ten minutes stop, so read a copy instead. Add `--check` when the copy is complete. It compares the bucket with the tables, checks the storage class of every object, compares sampled images with Esri, looks for maps among the tiles that were not requested, and stores the manifest.
 
 ### PDOK packages
 
