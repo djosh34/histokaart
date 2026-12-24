@@ -113,7 +113,7 @@ The same command resumes after a stop or a reboot. The service restarts by itsel
 
 If Esri has maps that the archive lacks, the check fails and writes them to `missing.json` next to `progress.db`. Run `tijdreis.py --repair <that file>` in the same way. It asks Esri again, replaces only the packs concerned and prints the name of each. After a stop, run it again with the same file. Then run `--check` again.
 
-Images keep their codes in a replaced pack, but every new image moves all of them by 4 bytes. A phone that kept the old table would cut the images wrong. So after the repair, not before, release the app with a higher number in `NAME` in `src/store.ts`. Then phones start with an empty store.
+Images keep their codes in a replaced pack, but every new image moves all of them by 4 bytes. A phone that kept the old table would cut the images wrong. So after the repair, not before, release the app with the replaced packs in `REPAIRED` in `src/store.ts`. Then phones fetch those packs again and keep everything else.
 
 ### PDOK packages
 
