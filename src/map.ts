@@ -387,7 +387,9 @@ export function mountMap(
     const { year, level } = shown!
     const places = cells(year, state.zoom, level)
     const middle = tiles.find(places[0]!).state
-    const visible = places.some(place => tiles.find(place).state === 'ready')
+    // A strip behind the timeline is not a map on screen.
+    const bottom = (height - COVERED) * density
+    const visible = places.some(place => edges(place)[1] < bottom && tiles.find(place).state === 'ready')
     const sheets = tiles.sheets(state.x, state.y)
     const sheetIn = (when: number) => sheetAt(sheets ?? [], when, level, state.x, state.y)
     const sheetYear = indexYear(year, level, when => tiles.firstYear({ ...places[0]!, year: when }))
@@ -396,7 +398,7 @@ export function mountMap(
     // While the middle is on its way, or lies in a gap in the map around it, the label keeps what it says.
     const isUnclear =
       middle === 'loading' || (visible && (!sheets || (middle === 'gap' && !sheet && isNamed)))
-    if (isUnclear && !hasFailed && !isLong) return
+    if (isUnclear && !hasFailed && !(isLong && middle !== 'gap')) return
     isNamed = true
     const isLoading = isLong && (middle === 'loading' || !isSame(shown!, goal))
     const progress = hasFailed ? 'failed' : isLoading ? 'loading' : middle
